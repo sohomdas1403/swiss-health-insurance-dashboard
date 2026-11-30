@@ -1,0 +1,319 @@
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+
+import model as m
+from data import BRACKET_LABELS, DEDUCTIBLES_ADULT, expense_distribution, premium_schedule
+
+"""
+Streamlit interface for the Swiss health insurance deductible tool.
+
+Run with:   streamlit run app.py
+Needs the clean files made by data.py:   data/clean/premiums_2027.csv, data/clean/expenses_2025.csv
+
+All calculations are in model.py; this file only reads the inputs and shows the results.
+"""
+
+
+st.set_page_config(page_title="Optimal Deductible", page_icon="🩺", layout="wide")
+
+DATA_DIR = Path(__file__).resolve().parent.parent / "data" / "clean"
+CHILD_AGES = ["00-05", "06-10", "11-15", "16-20"]   # not adults, or a mix (16-20): excluded
+ROBUST_MARGIN_CHF = 50     # an answer closer than this to a switching point = "both defensible"
+
+MODEL_LABELS = {
+    "BASE": "Standard (free choice of doctor)",
+    "PRAXIS": "Family doctor / HMO",
+    "TEL_DIG": "Telmed / digital first",
+    "FLEX": "Flexible model",
+}
+BLUE, ORANGE = "#257de0", "#f47230"                  # expected cost, perceived cost
+BAND_COLOURS = ["#1a5fae", "#257de0", "#4e91e2", "#79aeea", "#a6caf2", "#cfe3f8"]  # 2500 ... 300
+
+
+def chf(x):
+    return f"CHF {x:,.0f}"
+
+
+# ---------------------------------------------------------------------------
+# Data (loaded once, then reused on every rerun)
+# ---------------------------------------------------------------------------
+@st.cache_data
+def load_data():
+    premiums = pd.read_csv(DATA_DIR / "premiums_2027.csv")
+    expenses = pd.read_csv(DATA_DIR / "expenses_2025.csv")
+    expenses = expenses[~expenses.age.isin(CHILD_AGES)]
+    return premiums, expenses
+
+
+@st.cache_data
+def thresholds_for(premium_items, p_tuple, values="mid"):
+    """Cached wrapper: the switching points only change when the premiums or the profile change."""
+    return m.critical_thresholds(dict(premium_items), np.array(p_tuple), values=values)
+
+
+def budget_exceed_bounds(F, premium, p, budget):
+    """Bounds on Pr(total cost > budget). C is increasing in M, so a bracket certainly exceeds
+    the budget if its lowest expense does, and possibly does if its highest expense does."""
+    low = float(np.sum(p[m.cost(F, m.LOWER, premium) > budget]))
+    high = float(np.sum(p[m.cost(F, m.UPPER, premium) > budget]))
+    return low, high
+
+
+try:
+    premiums_all, expenses = load_data()
+except FileNotFoundError:
+    st.error("The clean data files are missing. Run `python data.py` once to create them in data/clean/.")
+    st.stop()
+
+
+# ---------------------------------------------------------------------------
+# Sidebar: inputs
+# ---------------------------------------------------------------------------
+with st.sidebar:
+    st.header("1. Your profile")
+    ages = sorted(expenses.age.unique(), key=lambda a: int(a[:2]))
+    age = st.selectbox("Age group", ages, index=ages.index("26-30"))
+    sex = st.radio("Sex", ["Woman", "Man"], index=1, horizontal=True)
+    hospitalised = st.checkbox(
+        "Hospitalised last year",
+        help="At least three consecutive nights in hospital during the previous year.")
+    pcg = st.checkbox(
+        "Regular medication for a chronic condition",
+        help="Approximates the FOPH's pharmaceutical cost groups (PCG): medication bought in the "
+             "previous year that indicates a chronic illness.")
+
+    st.header("2. Your insurance")
+    canton = st.selectbox("Canton", sorted(premiums_all.canton.unique()),
+                          index=sorted(premiums_all.canton.unique()).index("VD"))
+    regions = sorted(premiums_all[premiums_all.canton == canton].region.unique())
+    region = st.selectbox(
+        "Premium region", regions,
+        format_func=lambda r: "Whole canton" if r == "PR_REG_0" else f"Region {r[-1]}")
+    models = [k for k in MODEL_LABELS if k in premiums_all.model.unique()]
+    model_type = st.selectbox("Insurance model", models, format_func=MODEL_LABELS.get)
+    accident = st.checkbox(
+        "Include accident cover",
+        help="People employed at least 8 hours a week are usually covered for accidents by "
+             "their employer, so most working adults leave this unticked.")
+
+    age_class = "young_adult" if age == "21-25" else "adult"
+    schedules = premium_schedule(premiums_all, canton, region, age_class, accident, model_type)
+    if schedules.empty:
+        st.error("No insurer offers all six deductibles for this combination. "
+                 "Try another model or region.")
+        st.stop()
+
+    # Default insurer: the one whose CHF 300 premium is the median (a real schedule, not a mix)
+    order = schedules.sort_values(300).index.tolist()
+    labels = [f"Insurer {i} – {name}" for i, _, name in order]
+    choice = st.selectbox("Insurer and tariff", range(len(order)), index=len(order) // 2,
+                          format_func=lambda k: labels[k],
+                          help="Sorted from cheapest to most expensive CHF 300 premium. "
+                               "The default is the median insurer.")
+    premiums = {F: float(schedules.loc[order[choice], F]) for F in DEDUCTIBLES_ADULT}
+
+    st.header("3. Your attitude to risk")
+    st.markdown("Heads, you pay nothing. Tails, you pay **CHF 2,000**. "
+                "What is the most you would pay *for sure* to avoid this bet?")
+    w = st.number_input("Your answer (CHF)", min_value=1001, max_value=1999, value=1400, step=25,
+                        help="CHF 1,000 means you only care about the average. The closer to "
+                             "CHF 2,000, the more you dislike risk. Answers outside 1,001–1,999 "
+                             "do not define a risk-averse attitude, so they are not allowed.")
+
+    st.header("4. Budget (optional)")
+    use_budget = st.checkbox("Compare with a yearly budget")
+    budget = st.number_input("Most you can spend in a year: premium + deductible + co-payments (CHF)",
+                             min_value=0, value=int(premiums[300]) + 1000, step=100,
+                             disabled=not use_budget)
+
+
+# ---------------------------------------------------------------------------
+# Calculations (all in model.py)
+# ---------------------------------------------------------------------------
+p, row = expense_distribution(expenses, age, "femmes" if sex == "Woman" else "hommes",
+                              hospitalised, pcg=pcg)
+a = m.a_from_answer(w)
+best_avg, ec = m.best_deductible(premiums, p, 0.0)
+best_you, ce = m.best_deductible(premiums, p, a)
+thresholds = thresholds_for(tuple(premiums.items()), tuple(p))
+robust = m.robustness(w, thresholds)
+best_low = m.best_deductible(premiums, p, a, "lower")[0]
+best_high = m.best_deductible(premiums, p, a, "upper")[0]
+
+
+# ---------------------------------------------------------------------------
+# Main page
+# ---------------------------------------------------------------------------
+st.title("Which deductible should I choose?")
+st.caption("Swiss basic health insurance, adults. Premiums 2027 and medical costs 2025 from the "
+           "Federal Office of Public Health (FOPH). Amounts in CHF per year.")
+
+if row["small_sample"]:
+    st.warning(f"Only {int(row['n']):,} people in the data have this profile, "
+               "so its probabilities are less reliable.")
+
+c1, c2, c3 = st.columns(3)
+c1.metric("Cheapest on average", f"CHF {best_avg:,}",
+          f"{ec[best_avg] - ec[300]:+,.0f} vs CHF 300 deductible", delta_color="inverse")
+c2.metric("Best for your attitude to risk", f"CHF {best_you:,}")
+c2.caption(f"Perceived cost {chf(ce[best_you])} per year")
+c3.metric("Your risk aversion a", f"{a:.5f}")
+c3.caption(f"From your coin-flip answer of {chf(w)}")
+
+# How reliable is the recommendation?
+if robust is None:
+    st.success(f"CHF {best_you:,} is the best choice for every answer between CHF 1,001 and 1,999.")
+else:
+    t, dist = robust["nearest"], robust["distance_chf"]
+    other = t["to"] if t["from"] == best_you else t["from"]
+    if dist < ROBUST_MARGIN_CHF:
+        st.warning(f"Your answer is only {chf(dist)} from the switching point at {chf(t['w_star'])}, "
+                   f"so CHF {best_you:,} and CHF {other:,} are both defensible.")
+    else:
+        st.success(f"The nearest switching point is at {chf(t['w_star'])}, {chf(dist)} from your "
+                   f"answer: the recommendation of CHF {best_you:,} is fairly reliable.")
+if best_low != best_you or best_high != best_you:
+    st.info(f"Sensitivity to the cost brackets: if everyone sat at the bottom of their bracket the "
+            f"best choice would be CHF {best_low:,}, at the top CHF {best_high:,}. "
+            "Treat the recommendation as approximate.")
+
+tab_results, tab_switch, tab_exact, tab_method = st.tabs(
+    ["Results", "When does the advice change?", "Exact check (average cost)", "Data and method"])
+
+# --- Results ---------------------------------------------------------------
+with tab_results:
+    rows = []
+    for F in DEDUCTIBLES_ADULT:
+        lo, hi = m.expected_cost_bounds(F, premiums[F], p)
+        r = {"Deductible": f"CHF {F:,}",
+             "Premium": premiums[F],
+             "Average cost": ec[F],
+             "Average cost range": f"{lo:,.0f} – {hi:,.0f}",
+             "Perceived cost": ce[F],
+             "Cost of the risk": ce[F] - ec[F],
+             "Worst case": premiums[F] + F + m.COPAY_CAP}
+        if use_budget:
+            plo, phi = budget_exceed_bounds(F, premiums[F], p, budget)
+            r["Chance of exceeding budget"] = f"{100 * plo:.0f}% – {100 * phi:.0f}%"
+        rows.append(r)
+    table = pd.DataFrame(rows)
+    money = {c: st.column_config.NumberColumn(c, format="%,.0f")
+             for c in ["Premium", "Average cost", "Perceived cost", "Cost of the risk", "Worst case"]}
+    st.dataframe(table, hide_index=True, column_config=money)
+    st.caption("Average cost: premium plus expected deductible and co-payments, with brackets at their "
+               "midpoints. Range: everyone at the bottom or the top of their bracket. Perceived cost: "
+               "the sure amount you would find as good as the uncertain cost, given your answer. "
+               "Worst case: premium + deductible + CHF 700 co-payment cap (excluding the daily "
+               "hospital contribution).")
+
+    lows = np.array([m.expected_cost_bounds(F, premiums[F], p)[0] for F in DEDUCTIBLES_ADULT])
+    highs = np.array([m.expected_cost_bounds(F, premiums[F], p)[1] for F in DEDUCTIBLES_ADULT])
+    mids = np.array([ec[F] for F in DEDUCTIBLES_ADULT])
+    x = [f"{F:,}" for F in DEDUCTIBLES_ADULT]
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(
+        x=x, y=mids, name="Average cost", mode="lines+markers",
+        line=dict(color=BLUE, width=2), marker=dict(size=9),
+        error_y=dict(type="data", array=highs - mids, arrayminus=mids - lows, thickness=1.5, width=6),
+        hovertemplate="Deductible CHF %{x}<br>Average cost CHF %{y:,.0f}<extra></extra>"))
+    fig.add_trace(go.Scatter(
+        x=x, y=[ce[F] for F in DEDUCTIBLES_ADULT], name="Perceived cost (your attitude to risk)",
+        mode="lines+markers", line=dict(color=ORANGE, width=2), marker=dict(size=9),
+        hovertemplate="Deductible CHF %{x}<br>Perceived cost CHF %{y:,.0f}<extra></extra>"))
+    fig.update_layout(
+        title="Average and perceived cost by deductible",
+        xaxis_title="Deductible (CHF)", yaxis_title="CHF per year", yaxis_tickformat=",",
+        legend=dict(orientation="h", y=-0.25), margin=dict(t=50, b=10), hovermode="x unified")
+    st.plotly_chart(fig)
+
+# --- Switching points ------------------------------------------------------
+with tab_switch:
+    st.markdown("One question only gives a rough idea of your risk aversion, so the tool finds the "
+                "answers at which the recommendation changes and shows where yours falls.")
+    edges = [1000] + [t["w_star"] for t in thresholds] + [2000]
+    bests = [best_avg] + [t["to"] for t in thresholds]
+    fig2 = go.Figure()
+    for k, F in enumerate(bests):
+        colour = BAND_COLOURS[DEDUCTIBLES_ADULT[::-1].index(F)]
+        fig2.add_trace(go.Bar(
+            y=[""], x=[edges[k + 1] - edges[k]], base=edges[k], orientation="h",
+            marker=dict(color=colour, line=dict(color="white", width=2)),
+            name=f"CHF {F:,}", text=f"CHF {F:,}" if edges[k + 1] - edges[k] >= 60 else "",
+            textposition="inside", insidetextanchor="middle", textangle=0,
+            hovertemplate=f"Answers {edges[k]:,.0f}–{edges[k + 1]:,.0f}: best CHF {F:,}<extra></extra>"))
+    fig2.add_vline(x=w, line=dict(color=ORANGE, width=3),
+                   annotation_text=f"Your answer: {chf(w)}", annotation_position="top")
+    fig2.update_layout(
+        barmode="stack", showlegend=False, height=220, margin=dict(t=60, b=10),
+        xaxis=dict(title="Answer to the coin-flip question (CHF)", range=[1000, 2000], tickformat=","),
+        title="Best deductible for each possible answer")
+    st.plotly_chart(fig2)
+
+    if thresholds:
+        st.dataframe(pd.DataFrame([{
+            "Switch": f"CHF {t['from']:,} → CHF {t['to']:,}",
+            "Answer w* (CHF)": f"{t['w_star']:,.0f}",
+            "Risk aversion a*": f"{t['a_star']:.5f}"} for t in thresholds]), hide_index=True)
+        st.caption("Switching points are searched for answers up to about CHF 1,930 (a ≤ 0.01).")
+    else:
+        st.write(f"No switch: CHF {best_avg:,} is best for every answer.")
+
+# --- Exact check -----------------------------------------------------------
+with tab_exact:
+    st.markdown(f"Does **CHF {best_avg:,}** stay cheapest on average whatever people spend inside "
+                "each bracket? Each row bounds the difference in average cost against another "
+                "deductible, comparing both at the same medical expenses.")
+    diff_rows = []
+    for F in DEDUCTIBLES_ADULT:
+        if F == best_avg:
+            continue
+        lo, hi = m.difference_bounds(best_avg, F, premiums, p)
+        verdict = "Always cheaper" if hi < 0 else ("Not certain" if lo < 0 else "Always more expensive")
+        diff_rows.append({"Compared with": f"CHF {F:,}",
+                          "Difference in average cost (CHF)": f"{lo:+,.0f} to {hi:+,.0f}",
+                          "Verdict": verdict})
+    st.dataframe(pd.DataFrame(diff_rows), hide_index=True)
+
+    concave, slopes = m.is_concave(premiums, p)
+    share = m.premium_discount_check(premiums)
+    st.markdown("**Theory check on this insurer's real premiums**")
+    st.write(f"- Share of the maximum legal discount granted: "
+             + ", ".join(f"CHF {F:,}: {100 * v['share_of_max']:.0f}%" for F, v in share.items()))
+    st.write(f"- Average cost is concave across the six deductibles: **{'yes' if concave else 'no'}**. "
+             + ("So only CHF 300 or CHF 2,500 can be cheapest on average." if concave else
+                "This insurer's discounts shrink at some level, so an intermediate deductible can "
+                "be cheapest on average."))
+
+# --- Data and method -------------------------------------------------------
+with tab_method:
+    st.markdown("**Your profile's medical cost distribution** (share of people in each bracket)")
+    st.dataframe(pd.DataFrame({"Gross costs (CHF)": BRACKET_LABELS,
+                               "Share": [f"{100 * x:.2f}%" for x in p]}).T, hide_index=False)
+    st.caption(f"Profile size in the data: {int(row['n']):,} people. "
+               f"Average gross cost: {chf(row['mean_cost'])}.")
+
+    st.markdown("**Formulas**")
+    st.latex(r"C(F,M) = P(F) + \min(M,F) + 0.1\,\min\big((M-F)_+,\ 7000\big)")
+    st.latex(r"\text{Average cost} = \sum_i p_i\, C(F, M_i) \qquad "
+             r"\text{Perceived cost} = \frac{1}{a}\ln\sum_i p_i\, e^{a\,C(F,M_i)}")
+    st.latex(r"\text{Coin flip: } e^{a w} = \tfrac{1}{2}\left(1 + e^{2000a}\right)")
+
+    st.markdown("""
+**Sources**
+- Premiums: FOPH, *Health insurance premiums*, opendata.swiss, file Prämien_CH (premium year 2027).
+- Medical costs: FOPH, EFIND 2025, Table 3.6 (gross costs per insured person by age, sex,
+  hospitalisation and PCG).
+
+**Main assumptions and limitations**
+- Costs are grouped in nine brackets; the main results use each bracket's midpoint, and the ranges show
+  what happens at the bracket limits.
+- You are treated like the average person with your profile. Medical costs are from 2025, premiums from 2027.
+- People with high deductibles often do not submit small bills, and healthier people choose high
+  deductibles, so the cost data partly reflect the deductibles people already chose.
+- The cost formula ignores the daily hospital contribution and the higher co-payment on some medicines.
+- Risk aversion is measured with one question, which is why the switching points are shown.
+""")
