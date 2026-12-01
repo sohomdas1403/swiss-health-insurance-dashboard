@@ -144,7 +144,7 @@ def home():
         age = c1.selectbox("Age group", ages, index=ages.index("26-30"))
         sex = c2.radio("Sex", ["Woman", "Man"], index=1, horizontal=True)
         c3.markdown(
-            '<div style="font-size:14px; font-weight:600; line-height:1.4;">'
+            '<div style="font-size:14px; font-weight:400; line-height:1.4;">'
             'Hospitalised last year for at least three<br>consecutive nights?'
             '</div>',
             unsafe_allow_html=True)
