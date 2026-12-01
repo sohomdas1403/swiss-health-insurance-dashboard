@@ -44,6 +44,15 @@ PCG_CONDITIONS = [
     "Parkinson's disease", "Psoriasis", "Psychosis", "Pulmonary (arterial) hypertension",
     "Rheumatism", "Thyroid disease", "Transplants",
 ]
+# Canton names as used locally (official language of each canton)
+CANTON_NAMES = {
+    "AG": "Aargau", "AI": "Appenzell Innerrhoden", "AR": "Appenzell Ausserrhoden", "BE": "Bern",
+    "BL": "Basel-Landschaft", "BS": "Basel-Stadt", "FR": "Fribourg", "GE": "Genève", "GL": "Glarus",
+    "GR": "Graubünden", "JU": "Jura", "LU": "Luzern", "NE": "Neuchâtel", "NW": "Nidwalden",
+    "OW": "Obwalden", "SG": "St. Gallen", "SH": "Schaffhausen", "SO": "Solothurn", "SZ": "Schwyz",
+    "TG": "Thurgau", "TI": "Ticino", "UR": "Uri", "VD": "Vaud", "VS": "Valais", "ZG": "Zug",
+    "ZH": "Zürich",
+}
 # Default municipality per canton (the capital), for cantons with more than one premium region
 CAPITALS = {"BE": "Bern", "BL": "Liestal", "FR": "Fribourg", "GR": "Chur", "LU": "Luzern",
             "SG": "St. Gallen", "SH": "Schaffhausen", "TI": "Bellinzona", "VD": "Lausanne",
@@ -164,8 +173,9 @@ def home():
     with st.container(border=True):
         st.subheader("2. Your insurance")
         c1, c2, c3 = st.columns(3)
-        cantons = sorted(premiums_all.canton.unique())
-        canton = c1.selectbox("Canton", cantons, index=cantons.index("VD"))
+        canton_label = lambda c: f"{CANTON_NAMES.get(c, c)} ({c})"      # e.g. "Vaud (VD)"
+        cantons = sorted(premiums_all.canton.unique(), key=canton_label)  # alphabetical by name
+        canton = c1.selectbox("Canton", cantons, index=cantons.index("VD"), format_func=canton_label)
         # Premiums depend on the premium region, which is set by the municipality of residence.
         towns = region_table[region_table.canton == canton].sort_values("municipality")
         if towns.empty:                                    # canton with a single premium region
@@ -176,12 +186,18 @@ def home():
         else:
             names_list = towns.municipality.tolist()
             default = names_list.index(CAPITALS[canton]) if CAPITALS.get(canton) in names_list else 0
-            town = c2.selectbox("Municipality", names_list, index=default,
+            # The label shows the region of the current choice, so read that choice first
+            # (one key per canton, so changing canton starts again from its capital).
+            key = f"municipality_{canton}"
+            current = st.session_state.get(key, names_list[default])
+            if current not in names_list:
+                current = names_list[default]
+            region_nr = int(towns.loc[towns.municipality == current, "region"].iloc[0])
+            town = c2.selectbox(f"Municipality (Premium Region {region_nr})", names_list,
+                                index=names_list.index(current), key=key,
                                 help="Your municipality of residence sets your premium region. "
                                      "Type to search.")
-            region_nr = int(towns.loc[towns.municipality == town, "region"].iloc[0])
             region = f"PR_REG_{region_nr}"
-            c2.caption(f"Premium region {region_nr}")
         models = [k for k in MODEL_LABELS if k in premiums_all.model.unique()]
         model_type = c3.selectbox("Insurance model", models, format_func=MODEL_LABELS.get)
 
