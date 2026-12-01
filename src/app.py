@@ -95,280 +95,293 @@ except FileNotFoundError:
 
 
 # ---------------------------------------------------------------------------
-# Inputs: four steps at the top of the page, results underneath
+# Page 1 - Home: four steps at the top, results underneath
 # ---------------------------------------------------------------------------
-st.title("Deduce Your Deductible!")
-st.caption("This is a dashboard to help you deduce your optimal deductible for Swiss basic health insurance, for adults. " \
-           " All data used are from the Federal Office of Public Health (FOPH). Amounts are displayed in CHF per year." \
-           "To help us present the results most applicable to you, please answer the questions below as accurately as possible. The tool will then calculate your best deductible based on your profile, insurance options, and attitude to risk. " \
-           "The results are approximate, and the tool does not replace professional advice.")
+def home():
+    # ---------------------------------------------------------------------------
+    # Inputs: four steps at the top of the page, results underneath
+    # ---------------------------------------------------------------------------
+    st.title("Deduce Your Deductible!")
+    st.caption("This is a dashboard to help you deduce your optimal deductible for Swiss basic health insurance, for adults. " \
+               " All data used are from the Federal Office of Public Health (FOPH). Amounts are displayed in CHF per year. " \
+               "To help us present the results most applicable to you, please answer the questions below as accurately as possible. The tool will then calculate your best deductible based on your profile, insurance options, and attitude to risk. " \
+               "The results are approximate, and the tool does not replace professional advice.")
 
-with st.container(border=True):
-    st.subheader("1. Your profile")
+    with st.container(border=True):
+        st.subheader("1. Your profile")
+        c1, c2, c3 = st.columns(3)
+        ages = sorted(expenses.age.unique(), key=lambda a: int(a[:2]))
+        age = c1.selectbox("Age group", ages, index=ages.index("26-30"))
+        sex = c2.radio("Sex", ["Woman", "Man"], index=1, horizontal=True)
+        c3.markdown(
+            '<div style="font-size:14px; font-weight:600; line-height:1.4;">'
+            'Hospitalised last year for at least three<br>consecutive nights?'
+            '</div>',
+            unsafe_allow_html=True)
+        hospitalised = c3.checkbox("Yes")
+
+        with st.expander("See the list of long-term conditions (FOPH pharmaceutical cost groups)"):
+            half = (len(PCG_CONDITIONS) + 1) // 2
+            left, right = st.columns(2)
+            left.markdown("\n".join(f"- {c}" for c in PCG_CONDITIONS[:half]))
+            right.markdown("\n".join(f"- {c}" for c in PCG_CONDITIONS[half:]))
+            st.caption("Source: FOPH, list of pharmaceutical cost groups (PCG list), Annex 1 of the "
+                       "VORA-EDI, version applicable to risk equalisation 2025.")
+        pcg = st.checkbox(
+            "In the past year, I took medication for at least about six months for one or more of "
+            "the conditions listed above")
+
+    with st.container(border=True):
+        st.subheader("2. Your insurance")
+        c1, c2, c3 = st.columns(3)
+        cantons = sorted(premiums_all.canton.unique())
+        canton = c1.selectbox("Canton", cantons, index=cantons.index("VD"))
+        # Premiums depend on the premium region, which is set by the municipality of residence.
+        towns = region_table[region_table.canton == canton].sort_values("municipality")
+        if towns.empty:                                    # canton with a single premium region
+            region = "PR_REG_0"
+            c2.selectbox("Municipality", ["N/A"], disabled=True,
+                         help="This canton has a single premium region, so your municipality "
+                              "does not affect your premium.")
+        else:
+            names_list = towns.municipality.tolist()
+            default = names_list.index(CAPITALS[canton]) if CAPITALS.get(canton) in names_list else 0
+            town = c2.selectbox("Municipality", names_list, index=default,
+                                help="Your municipality of residence sets your premium region. "
+                                     "Type to search.")
+            region_nr = int(towns.loc[towns.municipality == town, "region"].iloc[0])
+            region = f"PR_REG_{region_nr}"
+            c2.caption(f"Premium region {region_nr}")
+        models = [k for k in MODEL_LABELS if k in premiums_all.model.unique()]
+        model_type = c3.selectbox("Insurance model", models, format_func=MODEL_LABELS.get)
+
+        c1, c2, c3 = st.columns(3)
+        accident = c3.checkbox(
+            "Include accident cover")
+        age_class = "young_adult" if age == "21-25" else "adult"
+        schedules = premium_schedule(premiums_all, canton, region, age_class, accident, model_type)
+        if schedules.empty:
+            st.error("No insurer offers all six deductibles for this combination. "
+                     "Try another insurance model.")
+            st.stop()
+
+        # Insurer (company), then its tariff (product). Within one insurer, model and region,
+        # every tariff name is unique, so the pair identifies exactly one premium schedule.
+        name_of = lambda i: insurer_names.get(i, f"Insurer {i}")
+        insurer_ids = sorted(schedules.index.get_level_values("insurer_id").unique(), key=name_of)
+        by_p300 = schedules[300].groupby(level="insurer_id").min().sort_values()
+        default_insurer = by_p300.index[len(by_p300) // 2]          # median insurer by premium
+        insurer = c1.selectbox("Insurer", insurer_ids, index=insurer_ids.index(default_insurer),
+                               format_func=name_of)
+        own = schedules.xs(insurer, level="insurer_id", drop_level=False)
+        keys = own.index.tolist()
+        tariff_label = lambda name: MODEL_LABELS["BASE"] if name == "BASE" else name
+        k = c2.selectbox("Tariff name", range(len(keys)), format_func=lambda j: tariff_label(keys[j][2]),
+                         disabled=len(keys) == 1)
+        tariff_key = keys[k]
+        premiums = {F: float(schedules.loc[tariff_key, F]) for F in DEDUCTIBLES_ADULT}
+
+    with st.container(border=True):
+        st.subheader("3. How much risk are you willing to take?")
+        st.markdown(
+            "While we most certainly hope you stay healthy, we unfortunately cannot predict how sick you may "
+            "get this year, or whether you will get sick at all. However, we can offer better recommendations based "
+            "on how much risk you are comfortable with. To guage your risk tolerance, please consider the "
+            "following situation.\n\n"
+            "A fair coin is to be flipped with the outcome being tied to the following consequences. Heads, and "
+            "you pay nothing at all. Tails, and you have to pay 2,000 CHF. However, you can choose to avoid "
+            "this coin flip completely by paying a certain amount between 1,000–1,999 CHF. What is the highest "
+            "amount you would be willing to pay to avoid the coin flip?")
+        c1, _ = st.columns([1, 2])
+        w = c1.number_input("Your answer (CHF)", min_value=1000, max_value=1999, value=1400, step=25)
+
+    with st.container(border=True):
+        st.subheader("4. Budget")
+        st.markdown("If you would like, we can compare each deductible with the most you can afford "
+                    "to spend on healthcare in a year. The results will then show the chance "
+                    "that your total cost (premium, deductible and co-payments) goes over that amount. If you would " \
+                    "like to use this feature, please check the box and enter your yearly budget for premium + deductible + co-payments.")
+        c1, c2 = st.columns([1, 2])
+        use_budget = c1.checkbox("Compare with a yearly budget")
+        budget = c2.number_input("Most you can spend in a year: premium + deductible + co-payments (CHF)",
+                                 min_value=0, value=int(premiums[300]) + 1000, step=100,
+                                 disabled=not use_budget)
+
+
+    # ---------------------------------------------------------------------------
+    # Calculations (all in model.py)
+    # ---------------------------------------------------------------------------
+    p, row = expense_distribution(expenses, age, "femmes" if sex == "Woman" else "hommes",
+                                  hospitalised, pcg=pcg)
+    a = m.a_from_answer(w)
+    best_avg, ec = m.best_deductible(premiums, p, 0.0)
+    best_you, ce = m.best_deductible(premiums, p, a)
+    thresholds = thresholds_for(tuple(premiums.items()), tuple(p))
+    robust = m.robustness(w, thresholds)
+    best_low = m.best_deductible(premiums, p, a, "lower")[0]
+    best_high = m.best_deductible(premiums, p, a, "upper")[0]
+
+
+    # ---------------------------------------------------------------------------
+    # Main page
+    # ---------------------------------------------------------------------------
+    st.divider()
+    st.header("Your results")
+
+    if row["small_sample"]:
+        st.warning(f"Only {int(row['n']):,} people in the data have this profile, "
+                   "so its probabilities are less reliable.")
+
     c1, c2, c3 = st.columns(3)
-    ages = sorted(expenses.age.unique(), key=lambda a: int(a[:2]))
-    age = c1.selectbox("Age group", ages, index=ages.index("26-30"))
-    sex = c2.radio("Sex", ["Woman", "Man"], index=1, horizontal=True)
-    c3.markdown(
-        '<div style="font-size:14px; font-weight:600; line-height:1.4;">'
-        'Hospitalised last year for at least three<br>consecutive nights?'
-        '</div>',
-        unsafe_allow_html=True)
-    hospitalised = c3.checkbox("Yes")
+    c1.metric("Cheapest on average", f"CHF {best_avg:,}",
+              f"{ec[best_avg] - ec[300]:+,.0f} vs CHF 300 deductible", delta_color="inverse")
+    c2.metric("Best for your attitude to risk", f"CHF {best_you:,}")
+    c2.caption(f"Perceived cost {chf(ce[best_you])} per year")
+    c3.metric("Your risk aversion a", f"{a:.5f}")
+    c3.caption(f"From your coin-flip answer of {chf(w)}")
 
-    with st.expander("See the list of long-term conditions (FOPH pharmaceutical cost groups)"):
-        half = (len(PCG_CONDITIONS) + 1) // 2
-        left, right = st.columns(2)
-        left.markdown("\n".join(f"- {c}" for c in PCG_CONDITIONS[:half]))
-        right.markdown("\n".join(f"- {c}" for c in PCG_CONDITIONS[half:]))
-        st.caption("Source: FOPH, list of pharmaceutical cost groups (PCG list), Annex 1 of the "
-                   "VORA-EDI, version applicable to risk equalisation 2025.")
-    pcg = st.checkbox(
-        "In the past year, I took medication for at least about six months for one or more of "
-        "the conditions listed above")
-
-with st.container(border=True):
-    st.subheader("2. Your insurance")
-    c1, c2, c3 = st.columns(3)
-    cantons = sorted(premiums_all.canton.unique())
-    canton = c1.selectbox("Canton", cantons, index=cantons.index("VD"))
-    # Premiums depend on the premium region, which is set by the municipality of residence.
-    towns = region_table[region_table.canton == canton].sort_values("municipality")
-    if towns.empty:                                    # canton with a single premium region
-        region = "PR_REG_0"
-        c2.selectbox("Municipality", ["N/A"], disabled=True,
-                     help="This canton has a single premium region, so your municipality "
-                          "does not affect your premium.")
+    # How reliable is the recommendation?
+    if robust is None:
+        st.success(f"CHF {best_you:,} is the best choice for every answer between CHF 1,001 and 1,999.")
     else:
-        names_list = towns.municipality.tolist()
-        default = names_list.index(CAPITALS[canton]) if CAPITALS.get(canton) in names_list else 0
-        town = c2.selectbox("Municipality", names_list, index=default,
-                            help="Your municipality of residence sets your premium region. "
-                                 "Type to search.")
-        region_nr = int(towns.loc[towns.municipality == town, "region"].iloc[0])
-        region = f"PR_REG_{region_nr}"
-        c2.caption(f"Premium region {region_nr}")
-    models = [k for k in MODEL_LABELS if k in premiums_all.model.unique()]
-    model_type = c3.selectbox("Insurance model", models, format_func=MODEL_LABELS.get)
+        t, dist = robust["nearest"], robust["distance_chf"]
+        other = t["to"] if t["from"] == best_you else t["from"]
+        if dist < ROBUST_MARGIN_CHF:
+            st.warning(f"Your answer is only {chf(dist)} from the switching point at {chf(t['w_star'])}, "
+                       f"so CHF {best_you:,} and CHF {other:,} are both defensible.")
+        else:
+            st.success(f"The nearest switching point is at {chf(t['w_star'])}, {chf(dist)} from your "
+                       f"answer: the recommendation of CHF {best_you:,} is fairly reliable.")
+    if best_low != best_you or best_high != best_you:
+        st.info(f"Sensitivity to the cost brackets: if everyone sat at the bottom of their bracket the "
+                f"best choice would be CHF {best_low:,}, at the top CHF {best_high:,}. "
+                "Treat the recommendation as approximate.")
 
-    c1, c2, c3 = st.columns(3)
-    accident = c3.checkbox(
-        "Include accident cover")
-    age_class = "young_adult" if age == "21-25" else "adult"
-    schedules = premium_schedule(premiums_all, canton, region, age_class, accident, model_type)
-    if schedules.empty:
-        st.error("No insurer offers all six deductibles for this combination. "
-                 "Try another insurance model.")
-        st.stop()
+    tab_results, tab_switch, tab_exact, tab_data = st.tabs(
+        ["Results", "When does the advice change?", "Exact check (average cost)", "Your cost data"])
 
-    # Insurer (company), then its tariff (product). Within one insurer, model and region,
-    # every tariff name is unique, so the pair identifies exactly one premium schedule.
-    name_of = lambda i: insurer_names.get(i, f"Insurer {i}")
-    insurer_ids = sorted(schedules.index.get_level_values("insurer_id").unique(), key=name_of)
-    by_p300 = schedules[300].groupby(level="insurer_id").min().sort_values()
-    default_insurer = by_p300.index[len(by_p300) // 2]          # median insurer by premium
-    insurer = c1.selectbox("Insurer", insurer_ids, index=insurer_ids.index(default_insurer),
-                           format_func=name_of)
-    own = schedules.xs(insurer, level="insurer_id", drop_level=False)
-    keys = own.index.tolist()
-    tariff_label = lambda name: MODEL_LABELS["BASE"] if name == "BASE" else name
-    k = c2.selectbox("Tariff name", range(len(keys)), format_func=lambda j: tariff_label(keys[j][2]),
-                     disabled=len(keys) == 1)
-    tariff_key = keys[k]
-    premiums = {F: float(schedules.loc[tariff_key, F]) for F in DEDUCTIBLES_ADULT}
+    # --- Results ---------------------------------------------------------------
+    with tab_results:
+        rows = []
+        for F in DEDUCTIBLES_ADULT:
+            lo, hi = m.expected_cost_bounds(F, premiums[F], p)
+            r = {"Deductible": f"CHF {F:,}",
+                 "Premium": premiums[F],
+                 "Average cost": ec[F],
+                 "Average cost range": f"{lo:,.0f} – {hi:,.0f}",
+                 "Perceived cost": ce[F],
+                 "Cost of the risk": ce[F] - ec[F],
+                 "Worst case": premiums[F] + F + m.COPAY_CAP}
+            if use_budget:
+                plo, phi = budget_exceed_bounds(F, premiums[F], p, budget)
+                r["Chance of exceeding budget"] = f"{100 * plo:.0f}% – {100 * phi:.0f}%"
+            rows.append(r)
+        table = pd.DataFrame(rows)
+        money = {c: st.column_config.NumberColumn(c, format="%,.0f")
+                 for c in ["Premium", "Average cost", "Perceived cost", "Cost of the risk", "Worst case"]}
+        st.dataframe(table, hide_index=True, column_config=money)
+        st.caption("Average cost: premium plus expected deductible and co-payments, with brackets at their "
+                   "midpoints. Range: everyone at the bottom or the top of their bracket. Perceived cost: "
+                   "the sure amount you would find as good as the uncertain cost, given your answer. "
+                   "Worst case: premium + deductible + CHF 700 co-payment cap (excluding the daily "
+                   "hospital contribution).")
 
-with st.container(border=True):
-    st.subheader("3. Your attitude to risk")
-    st.markdown("Heads, you pay nothing. Tails, you pay **CHF 2,000**. "
-                "What is the most you would pay *for sure* to avoid this bet?")
-    c1, _ = st.columns([1, 2])
-    w = c1.number_input("Your answer (CHF)", min_value=1001, max_value=1999, value=1400, step=25,
-                        help="CHF 1,000 means you only care about the average. The closer to "
-                             "CHF 2,000, the more you dislike risk. Answers outside 1,001–1,999 "
-                             "do not define a risk-averse attitude, so they are not allowed.")
+        lows = np.array([m.expected_cost_bounds(F, premiums[F], p)[0] for F in DEDUCTIBLES_ADULT])
+        highs = np.array([m.expected_cost_bounds(F, premiums[F], p)[1] for F in DEDUCTIBLES_ADULT])
+        mids = np.array([ec[F] for F in DEDUCTIBLES_ADULT])
+        x = DEDUCTIBLES_ADULT
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(
+            x=x, y=mids, name="Average cost", mode="lines+markers",
+            line=dict(color=BLUE, width=2), marker=dict(size=9),
+            error_y=dict(type="data", array=highs - mids, arrayminus=mids - lows, thickness=1.5, width=6),
+            hovertemplate="Deductible CHF %{x:,}<br>Average cost CHF %{y:,.0f}<extra></extra>"))
+        fig.add_trace(go.Scatter(
+            x=x, y=[ce[F] for F in DEDUCTIBLES_ADULT], name="Perceived cost (your attitude to risk)",
+            mode="lines+markers", line=dict(color=ORANGE, width=2), marker=dict(size=9),
+            hovertemplate="Deductible CHF %{x:,}<br>Perceived cost CHF %{y:,.0f}<extra></extra>"))
+        fig.update_layout(
+            title="Average and perceived cost by deductible",
+            xaxis=dict(title="Deductible (CHF)", tickvals=DEDUCTIBLES_ADULT, tickformat=","),
+            yaxis_title="CHF per year", yaxis_tickformat=",",
+            legend=dict(orientation="h", y=-0.25), margin=dict(t=50, b=10), hovermode="x unified")
+        st.plotly_chart(fig)
 
-with st.container(border=True):
-    st.subheader("4. Budget (optional)")
-    c1, c2 = st.columns([1, 2])
-    use_budget = c1.checkbox("Compare with a yearly budget")
-    budget = c2.number_input("Most you can spend in a year: premium + deductible + co-payments (CHF)",
-                             min_value=0, value=int(premiums[300]) + 1000, step=100,
-                             disabled=not use_budget)
+    # --- Switching points ------------------------------------------------------
+    with tab_switch:
+        st.markdown("One question only gives a rough idea of your risk aversion, so the tool finds the "
+                    "answers at which the recommendation changes and shows where yours falls.")
+        edges = [1000] + [t["w_star"] for t in thresholds] + [2000]
+        bests = [best_avg] + [t["to"] for t in thresholds]
+        fig2 = go.Figure()
+        for k, F in enumerate(bests):
+            colour = BAND_COLOURS[DEDUCTIBLES_ADULT[::-1].index(F)]
+            fig2.add_trace(go.Bar(
+                y=[""], x=[edges[k + 1] - edges[k]], base=edges[k], orientation="h",
+                marker=dict(color=colour, line=dict(color="white", width=2)),
+                name=f"CHF {F:,}", text=f"CHF {F:,}" if edges[k + 1] - edges[k] >= 60 else "",
+                textposition="inside", insidetextanchor="middle", textangle=0,
+                hovertemplate=f"Answers {edges[k]:,.0f}–{edges[k + 1]:,.0f}: best CHF {F:,}<extra></extra>"))
+        fig2.add_vline(x=w, line=dict(color=ORANGE, width=3),
+                       annotation_text=f"Your answer: {chf(w)}", annotation_position="top")
+        fig2.update_layout(
+            barmode="stack", showlegend=False, height=220, margin=dict(t=60, b=10),
+            xaxis=dict(title="Answer to the coin-flip question (CHF)", range=[1000, 2000], tickformat=","),
+            title="Best deductible for each possible answer")
+        st.plotly_chart(fig2)
+
+        if thresholds:
+            st.dataframe(pd.DataFrame([{
+                "Switch": f"CHF {t['from']:,} → CHF {t['to']:,}",
+                "Answer w* (CHF)": f"{t['w_star']:,.0f}",
+                "Risk aversion a*": f"{t['a_star']:.5f}"} for t in thresholds]), hide_index=True)
+            st.caption("Switching points are searched for answers up to about CHF 1,930 (a ≤ 0.01).")
+        else:
+            st.write(f"No switch: CHF {best_avg:,} is best for every answer.")
+
+    # --- Exact check -----------------------------------------------------------
+    with tab_exact:
+        st.markdown(f"Does **CHF {best_avg:,}** stay cheapest on average whatever people spend inside "
+                    "each bracket? Each row bounds the difference in average cost against another "
+                    "deductible, comparing both at the same medical expenses.")
+        diff_rows = []
+        for F in DEDUCTIBLES_ADULT:
+            if F == best_avg:
+                continue
+            lo, hi = m.difference_bounds(best_avg, F, premiums, p)
+            verdict = "Always cheaper" if hi < 0 else ("Not certain" if lo < 0 else "Always more expensive")
+            diff_rows.append({"Compared with": f"CHF {F:,}",
+                              "Difference in average cost (CHF)": f"{lo:+,.0f} to {hi:+,.0f}",
+                              "Verdict": verdict})
+        st.dataframe(pd.DataFrame(diff_rows), hide_index=True)
+
+        concave, slopes = m.is_concave(premiums, p)
+        share = m.premium_discount_check(premiums)
+        st.markdown("**Theory check on this insurer's real premiums**")
+        st.write(f"- Share of the maximum legal discount granted: "
+                 + ", ".join(f"CHF {F:,}: {100 * v['share_of_max']:.0f}%" for F, v in share.items()))
+        st.write(f"- Average cost is concave across the six deductibles: **{'yes' if concave else 'no'}**. "
+                 + ("So only CHF 300 or CHF 2,500 can be cheapest on average." if concave else
+                    "This insurer's discounts shrink at some level, so an intermediate deductible can "
+                    "be cheapest on average."))
+
+    # --- Your cost data --------------------------------------------------------
+    with tab_data:
+        st.markdown("**Your profile's medical cost distribution** (share of people in each bracket)")
+        st.dataframe(pd.DataFrame({"Gross costs (CHF)": BRACKET_LABELS,
+                                   "Share": [f"{100 * x:.2f}%" for x in p]}).T, hide_index=False)
+        st.caption(f"Profile size in the data: {int(row['n']):,} people. "
+                   f"Average gross cost: {chf(row['mean_cost'])}.")
+        st.caption("Sources, assumptions and limitations are on the **Data & Assumptions** page (top of the screen).")
 
 
 # ---------------------------------------------------------------------------
-# Calculations (all in model.py)
+# Page 2 - Data & Assumptions: sources, assumptions and limitations
 # ---------------------------------------------------------------------------
-p, row = expense_distribution(expenses, age, "femmes" if sex == "Woman" else "hommes",
-                              hospitalised, pcg=pcg)
-a = m.a_from_answer(w)
-best_avg, ec = m.best_deductible(premiums, p, 0.0)
-best_you, ce = m.best_deductible(premiums, p, a)
-thresholds = thresholds_for(tuple(premiums.items()), tuple(p))
-robust = m.robustness(w, thresholds)
-best_low = m.best_deductible(premiums, p, a, "lower")[0]
-best_high = m.best_deductible(premiums, p, a, "upper")[0]
-
-
-# ---------------------------------------------------------------------------
-# Main page
-# ---------------------------------------------------------------------------
-st.divider()
-st.header("Your results")
-
-if row["small_sample"]:
-    st.warning(f"Only {int(row['n']):,} people in the data have this profile, "
-               "so its probabilities are less reliable.")
-
-c1, c2, c3 = st.columns(3)
-c1.metric("Cheapest on average", f"CHF {best_avg:,}",
-          f"{ec[best_avg] - ec[300]:+,.0f} vs CHF 300 deductible", delta_color="inverse")
-c2.metric("Best for your attitude to risk", f"CHF {best_you:,}")
-c2.caption(f"Perceived cost {chf(ce[best_you])} per year")
-c3.metric("Your risk aversion a", f"{a:.5f}")
-c3.caption(f"From your coin-flip answer of {chf(w)}")
-
-# How reliable is the recommendation?
-if robust is None:
-    st.success(f"CHF {best_you:,} is the best choice for every answer between CHF 1,001 and 1,999.")
-else:
-    t, dist = robust["nearest"], robust["distance_chf"]
-    other = t["to"] if t["from"] == best_you else t["from"]
-    if dist < ROBUST_MARGIN_CHF:
-        st.warning(f"Your answer is only {chf(dist)} from the switching point at {chf(t['w_star'])}, "
-                   f"so CHF {best_you:,} and CHF {other:,} are both defensible.")
-    else:
-        st.success(f"The nearest switching point is at {chf(t['w_star'])}, {chf(dist)} from your "
-                   f"answer: the recommendation of CHF {best_you:,} is fairly reliable.")
-if best_low != best_you or best_high != best_you:
-    st.info(f"Sensitivity to the cost brackets: if everyone sat at the bottom of their bracket the "
-            f"best choice would be CHF {best_low:,}, at the top CHF {best_high:,}. "
-            "Treat the recommendation as approximate.")
-
-tab_results, tab_switch, tab_exact, tab_method = st.tabs(
-    ["Results", "When does the advice change?", "Exact check (average cost)", "Data and method"])
-
-# --- Results ---------------------------------------------------------------
-with tab_results:
-    rows = []
-    for F in DEDUCTIBLES_ADULT:
-        lo, hi = m.expected_cost_bounds(F, premiums[F], p)
-        r = {"Deductible": f"CHF {F:,}",
-             "Premium": premiums[F],
-             "Average cost": ec[F],
-             "Average cost range": f"{lo:,.0f} – {hi:,.0f}",
-             "Perceived cost": ce[F],
-             "Cost of the risk": ce[F] - ec[F],
-             "Worst case": premiums[F] + F + m.COPAY_CAP}
-        if use_budget:
-            plo, phi = budget_exceed_bounds(F, premiums[F], p, budget)
-            r["Chance of exceeding budget"] = f"{100 * plo:.0f}% – {100 * phi:.0f}%"
-        rows.append(r)
-    table = pd.DataFrame(rows)
-    money = {c: st.column_config.NumberColumn(c, format="%,.0f")
-             for c in ["Premium", "Average cost", "Perceived cost", "Cost of the risk", "Worst case"]}
-    st.dataframe(table, hide_index=True, column_config=money)
-    st.caption("Average cost: premium plus expected deductible and co-payments, with brackets at their "
-               "midpoints. Range: everyone at the bottom or the top of their bracket. Perceived cost: "
-               "the sure amount you would find as good as the uncertain cost, given your answer. "
-               "Worst case: premium + deductible + CHF 700 co-payment cap (excluding the daily "
-               "hospital contribution).")
-
-    lows = np.array([m.expected_cost_bounds(F, premiums[F], p)[0] for F in DEDUCTIBLES_ADULT])
-    highs = np.array([m.expected_cost_bounds(F, premiums[F], p)[1] for F in DEDUCTIBLES_ADULT])
-    mids = np.array([ec[F] for F in DEDUCTIBLES_ADULT])
-    x = DEDUCTIBLES_ADULT
-    fig = go.Figure()
-    fig.add_trace(go.Scatter(
-        x=x, y=mids, name="Average cost", mode="lines+markers",
-        line=dict(color=BLUE, width=2), marker=dict(size=9),
-        error_y=dict(type="data", array=highs - mids, arrayminus=mids - lows, thickness=1.5, width=6),
-        hovertemplate="Deductible CHF %{x:,}<br>Average cost CHF %{y:,.0f}<extra></extra>"))
-    fig.add_trace(go.Scatter(
-        x=x, y=[ce[F] for F in DEDUCTIBLES_ADULT], name="Perceived cost (your attitude to risk)",
-        mode="lines+markers", line=dict(color=ORANGE, width=2), marker=dict(size=9),
-        hovertemplate="Deductible CHF %{x:,}<br>Perceived cost CHF %{y:,.0f}<extra></extra>"))
-    fig.update_layout(
-        title="Average and perceived cost by deductible",
-        xaxis=dict(title="Deductible (CHF)", tickvals=DEDUCTIBLES_ADULT, tickformat=","),
-        yaxis_title="CHF per year", yaxis_tickformat=",",
-        legend=dict(orientation="h", y=-0.25), margin=dict(t=50, b=10), hovermode="x unified")
-    st.plotly_chart(fig)
-
-# --- Switching points ------------------------------------------------------
-with tab_switch:
-    st.markdown("One question only gives a rough idea of your risk aversion, so the tool finds the "
-                "answers at which the recommendation changes and shows where yours falls.")
-    edges = [1000] + [t["w_star"] for t in thresholds] + [2000]
-    bests = [best_avg] + [t["to"] for t in thresholds]
-    fig2 = go.Figure()
-    for k, F in enumerate(bests):
-        colour = BAND_COLOURS[DEDUCTIBLES_ADULT[::-1].index(F)]
-        fig2.add_trace(go.Bar(
-            y=[""], x=[edges[k + 1] - edges[k]], base=edges[k], orientation="h",
-            marker=dict(color=colour, line=dict(color="white", width=2)),
-            name=f"CHF {F:,}", text=f"CHF {F:,}" if edges[k + 1] - edges[k] >= 60 else "",
-            textposition="inside", insidetextanchor="middle", textangle=0,
-            hovertemplate=f"Answers {edges[k]:,.0f}–{edges[k + 1]:,.0f}: best CHF {F:,}<extra></extra>"))
-    fig2.add_vline(x=w, line=dict(color=ORANGE, width=3),
-                   annotation_text=f"Your answer: {chf(w)}", annotation_position="top")
-    fig2.update_layout(
-        barmode="stack", showlegend=False, height=220, margin=dict(t=60, b=10),
-        xaxis=dict(title="Answer to the coin-flip question (CHF)", range=[1000, 2000], tickformat=","),
-        title="Best deductible for each possible answer")
-    st.plotly_chart(fig2)
-
-    if thresholds:
-        st.dataframe(pd.DataFrame([{
-            "Switch": f"CHF {t['from']:,} → CHF {t['to']:,}",
-            "Answer w* (CHF)": f"{t['w_star']:,.0f}",
-            "Risk aversion a*": f"{t['a_star']:.5f}"} for t in thresholds]), hide_index=True)
-        st.caption("Switching points are searched for answers up to about CHF 1,930 (a ≤ 0.01).")
-    else:
-        st.write(f"No switch: CHF {best_avg:,} is best for every answer.")
-
-# --- Exact check -----------------------------------------------------------
-with tab_exact:
-    st.markdown(f"Does **CHF {best_avg:,}** stay cheapest on average whatever people spend inside "
-                "each bracket? Each row bounds the difference in average cost against another "
-                "deductible, comparing both at the same medical expenses.")
-    diff_rows = []
-    for F in DEDUCTIBLES_ADULT:
-        if F == best_avg:
-            continue
-        lo, hi = m.difference_bounds(best_avg, F, premiums, p)
-        verdict = "Always cheaper" if hi < 0 else ("Not certain" if lo < 0 else "Always more expensive")
-        diff_rows.append({"Compared with": f"CHF {F:,}",
-                          "Difference in average cost (CHF)": f"{lo:+,.0f} to {hi:+,.0f}",
-                          "Verdict": verdict})
-    st.dataframe(pd.DataFrame(diff_rows), hide_index=True)
-
-    concave, slopes = m.is_concave(premiums, p)
-    share = m.premium_discount_check(premiums)
-    st.markdown("**Theory check on this insurer's real premiums**")
-    st.write(f"- Share of the maximum legal discount granted: "
-             + ", ".join(f"CHF {F:,}: {100 * v['share_of_max']:.0f}%" for F, v in share.items()))
-    st.write(f"- Average cost is concave across the six deductibles: **{'yes' if concave else 'no'}**. "
-             + ("So only CHF 300 or CHF 2,500 can be cheapest on average." if concave else
-                "This insurer's discounts shrink at some level, so an intermediate deductible can "
-                "be cheapest on average."))
-
-# --- Data and method -------------------------------------------------------
-with tab_method:
-    st.markdown("**Your profile's medical cost distribution** (share of people in each bracket)")
-    st.dataframe(pd.DataFrame({"Gross costs (CHF)": BRACKET_LABELS,
-                               "Share": [f"{100 * x:.2f}%" for x in p]}).T, hide_index=False)
-    st.caption(f"Profile size in the data: {int(row['n']):,} people. "
-               f"Average gross cost: {chf(row['mean_cost'])}.")
-
-    st.markdown("**Formulas**")
-    st.latex(r"C(F,M) = P(F) + \min(M,F) + 0.1\,\min\big((M-F)_+,\ 7000\big)")
-    st.latex(r"\text{Average cost} = \sum_i p_i\, C(F, M_i) \qquad "
-             r"\text{Perceived cost} = \frac{1}{a}\ln\sum_i p_i\, e^{a\,C(F,M_i)}")
-    st.latex(r"\text{Coin flip: } e^{a w} = \tfrac{1}{2}\left(1 + e^{2000a}\right)")
-
+def data_and_assumptions():
+    st.title("Data & Assumptions")
     st.markdown("""
-**Sources**
+### Sources
 - Premiums: FOPH, *Health insurance premiums*, opendata.swiss, file Prämien_CH (premium year 2027).
 - Insurer names: FOPH, *Verzeichnis der zugelassenen Krankenversicherer* (October 2026).
 - Premium regions: annex of the FDHA ordinance on premium regions (SR 832.106), status 1 January 2026.
@@ -377,7 +390,7 @@ with tab_method:
 - Long-term conditions: FOPH, list of pharmaceutical cost groups (PCG list), Annex 1 of the VORA-EDI,
   version applicable to risk equalisation 2025.
 
-**Main assumptions and limitations**
+### Main assumptions and limitations
 - Costs are grouped in nine brackets; the main results use each bracket's midpoint, and the ranges show
   what happens at the bracket limits.
 - You are treated like the average person with your profile. Medical costs are from 2025, premiums from 2027.
@@ -388,3 +401,13 @@ with tab_method:
   and number of doses bought.
 - Risk aversion is measured with one question, which is why the switching points are shown.
 """)
+
+
+# ---------------------------------------------------------------------------
+# Navigation: buttons at the top of the page
+# ---------------------------------------------------------------------------
+page = st.navigation([st.Page(home, title="Home", icon=":material/home:", default=True),
+                      st.Page(data_and_assumptions, title="Data & Assumptions",
+                              icon=":material/description:")],
+                     position="top")
+page.run()
