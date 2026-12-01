@@ -151,7 +151,7 @@ def home():
         c1, c2, c3 = st.columns(3)
         ages = sorted(expenses.age.unique(), key=lambda a: int(a[:2]))
         age = c1.selectbox("Age group", ages, index=ages.index("26-30"))
-        sex = c2.radio("Sex", ["Woman", "Man"], index=1, horizontal=True)
+        sex = c2.radio("Sex", ["Male", "Female"], index=0, horizontal=True)
         c3.markdown(
             '<div style="font-size:14px; font-weight:400; line-height:1.4;">'
             'Hospitalised last year for at least three<br>consecutive nights?'
@@ -257,7 +257,7 @@ def home():
     # ---------------------------------------------------------------------------
     # Calculations (all in model.py)
     # ---------------------------------------------------------------------------
-    p, row = expense_distribution(expenses, age, "femmes" if sex == "Woman" else "hommes",
+    p, row = expense_distribution(expenses, age, "femmes" if sex == "Female" else "hommes",
                                   hospitalised, pcg=pcg)
     a = m.a_from_answer(w)
     best_avg, ec = m.best_deductible(premiums, p, 0.0)
