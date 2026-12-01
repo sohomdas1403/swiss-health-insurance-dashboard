@@ -56,6 +56,36 @@ def chf(x):
     return f"CHF {x:,.0f}"
 
 
+def black_text(fig):
+    """Plotly charts: white background and black text (titles, axes, ticks, legend, hover)."""
+    fig.update_layout(template="plotly_white", paper_bgcolor="white", plot_bgcolor="white",
+                      font=dict(color="black"), title_font_color="black",
+                      legend_font_color="black", hoverlabel=dict(font_color="black"))
+    fig.update_xaxes(tickfont_color="black", title_font_color="black")
+    fig.update_yaxes(tickfont_color="black", title_font_color="black")
+    return fig
+
+
+# Streamlit fades captions (60% opacity) and some labels: make them solid black. Disabled widgets keep
+# their own greyed-out style, because only captions, metric labels and tab titles are targeted.
+st.markdown("""
+<style>
+[data-testid="stCaptionContainer"] { opacity: 1 !important; }
+[data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] * { color: #000000 !important; }
+[data-testid="stMetricLabel"], [data-testid="stMetricLabel"] * { color: #000000 !important; }
+button[data-baseweb="tab"] p { color: #000000 !important; }
+
+/* Deep blue banner behind the page buttons at the top */
+header[data-testid="stHeader"] { background-color: #0B3D91 !important; }
+[data-testid="stTopNavLink"], [data-testid="stTopNavLink"] * { color: #FFFFFF !important; }
+[data-testid="stTopNavLink"] { background-color: transparent !important; }
+[data-testid="stTopNavLink"]:hover { background-color: rgba(255, 255, 255, 0.15) !important; }
+[data-testid="stTopNavLink"][aria-current="page"] { background-color: rgba(255, 255, 255, 0.25) !important; }
+header[data-testid="stHeader"] button, header[data-testid="stHeader"] button * { color: #FFFFFF !important; }
+</style>
+""", unsafe_allow_html=True)
+
+
 # ---------------------------------------------------------------------------
 # Data (loaded once, then reused on every rerun)
 # ---------------------------------------------------------------------------
@@ -305,7 +335,7 @@ def home():
             xaxis=dict(title="Deductible (CHF)", tickvals=DEDUCTIBLES_ADULT, tickformat=","),
             yaxis_title="CHF per year", yaxis_tickformat=",",
             legend=dict(orientation="h", y=-0.25), margin=dict(t=50, b=10), hovermode="x unified")
-        st.plotly_chart(fig)
+        st.plotly_chart(black_text(fig), theme=None)
 
     # --- Switching points ------------------------------------------------------
     with tab_switch:
@@ -321,14 +351,16 @@ def home():
                 marker=dict(color=colour, line=dict(color="white", width=2)),
                 name=f"CHF {F:,}", text=f"CHF {F:,}" if edges[k + 1] - edges[k] >= 60 else "",
                 textposition="inside", insidetextanchor="middle", textangle=0,
+                textfont=dict(color="white" if colour in BAND_COLOURS[:2] else "black"),
                 hovertemplate=f"Answers {edges[k]:,.0f}–{edges[k + 1]:,.0f}: best CHF {F:,}<extra></extra>"))
         fig2.add_vline(x=w, line=dict(color=ORANGE, width=3),
-                       annotation_text=f"Your answer: {chf(w)}", annotation_position="top")
+                       annotation_text=f"Your answer: {chf(w)}", annotation_position="top",
+                       annotation_font_color="black")
         fig2.update_layout(
             barmode="stack", showlegend=False, height=220, margin=dict(t=60, b=10),
             xaxis=dict(title="Answer to the coin-flip question (CHF)", range=[1000, 2000], tickformat=","),
             title="Best deductible for each possible answer")
-        st.plotly_chart(fig2)
+        st.plotly_chart(black_text(fig2), theme=None)
 
         if thresholds:
             st.dataframe(pd.DataFrame([{
