@@ -1,0 +1,40 @@
+insurer_id,insurer_name,location,daily_allowance_only
+1560,Agrisano,5200 Brugg,False
+1507,AMB Assurances SA,1934 Le Châble,False
+32,Aquilana,5401 Baden,False
+1542,Assura-Basis SA,1009 Pully,False
+312,Atupri Gesundheitsversicherung AG,3000 Bern,False
+343,Avenir Krankenversicherung AG,1919 Martigny,False
+1402,Bildende Künstler/Innen,8022 Zürich,True
+1322,Birchmeier,5444 Künten,False
+290,CONCORDIA,6002 Luzern,False
+8,CSS,6002 Luzern,False
+820,curaulta,7144 Vella,False
+881,EGK,4242 Laufen,False
+134,Einsiedler Krankenkasse,8840 Einsiedeln,False
+1386,GALENOS AG,3000 Bern,False
+1491,Gewerbliche,3001 Bern,True
+780,Glarner,8762 Schwanden,False
+1562,Helsana,8600 Dübendorf,False
+1520,Hotela,1820 Montreux,True
+376,KPT,3000 Bern,False
+360,Luzerner Hinterland,6144 Zell,False
+1522,Metallbaufirmen,8152 Glattbrugg,True
+1479,Mutuel Krankenversicherung AG,1919 Martigny,False
+1179,Mutuelle Neuchâteloise,2000 Neuchâtel,True
+455,ÖKK,7302 Landquart,False
+1535,Philos Krankenversicherung AG,1919 Martigny,False
+1401,rhenusana,9435 Heerbrugg,False
+1568,sana24,3000 Bern,False
+1509,Sanitas,8021 Zürich,False
+923,SLKK,8042 Zürich,False
+941,sodalis,3930 Visp,False
+246,Steffisburg,3612 Steffisburg,False
+194,Sumiswalder,3454 Sumiswald,False
+1384,SWICA,8401 Winterthur,False
+1113,Vallée d’Entremont,1937 Orsières,False
+1555,Visana,3000 Bern,False
+1040,Visperterminen,3932 Visperterminen,False
+966,vita surselva,7130 Ilanz,False
+509,Vivao Sympany,4001 Basel,False
+1318,Wädenswil,8820 Wädenswil,False

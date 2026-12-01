@@ -1,3 +1,12 @@
+"""
+Streamlit interface for the Swiss health insurance deductible tool.
+
+Run with:   streamlit run app.py
+Needs the clean files made by data.py:   data/clean/premiums_2027.csv, data/clean/expenses_2025.csv
+
+All calculations are in model.py; this file only reads the inputs and shows the results.
+"""
+
 from pathlib import Path
 
 import numpy as np
@@ -8,19 +17,12 @@ import streamlit as st
 import model as m
 from data import BRACKET_LABELS, DEDUCTIBLES_ADULT, expense_distribution, premium_schedule
 
-"""
-Streamlit interface for the Swiss health insurance deductible tool.
+st.set_page_config(page_title="Deduce Your Deductible!", page_icon="🩺", layout="wide")
 
-Run with:   streamlit run app.py
-Needs the clean files made by data.py:   data/clean/premiums_2027.csv, data/clean/expenses_2025.csv
-
-All calculations are in model.py; this file only reads the inputs and shows the results.
-"""
-
-
-st.set_page_config(page_title="Optimal Deductible", page_icon="🩺", layout="wide")
-
-DATA_DIR = Path(__file__).resolve().parent.parent / "data" / "clean"
+# Works whether app.py sits in the project folder or in src/
+_HERE = Path(__file__).resolve().parent
+DATA_DIR = next((d for d in [_HERE / "data" / "clean", _HERE.parent / "data" / "clean"] if d.exists()),
+                _HERE.parent / "data" / "clean")
 CHILD_AGES = ["00-05", "06-10", "11-15", "16-20"]   # not adults, or a mix (16-20): excluded
 ROBUST_MARGIN_CHF = 50     # an answer closer than this to a switching point = "both defensible"
 
@@ -30,6 +32,22 @@ MODEL_LABELS = {
     "TEL_DIG": "Telmed / digital first",
     "FLEX": "Flexible model",
 }
+# FOPH list of pharmaceutical cost groups (PCG list 2025): the 34 groups
+PCG_CONDITIONS = [
+    "ADHD", "Addiction (excluding nicotine)", "Alzheimer's disease", "Asthma",
+    "Autoimmune diseases", "Bipolar disorder", "Cancer", "Cancer, complex",
+    "Central nervous system diseases (other than multiple sclerosis)", "Chronic pain (without opioids)",
+    "COPD / severe asthma", "Crohn's disease / ulcerative colitis", "Cystic fibrosis / pancreatic enzymes",
+    "Depression", "Diabetes, type 1", "Diabetes, type 2", "Epilepsy", "Glaucoma", "Growth disorders",
+    "Heart disease", "High blood pressure", "High cholesterol", "HIV / AIDS",
+    "Hormone-sensitive tumours", "Kidney disease", "Multiple sclerosis", "Neuropathic (nerve) pain",
+    "Parkinson's disease", "Psoriasis", "Psychosis", "Pulmonary (arterial) hypertension",
+    "Rheumatism", "Thyroid disease", "Transplants",
+]
+# Default municipality per canton (the capital), for cantons with more than one premium region
+CAPITALS = {"BE": "Bern", "BL": "Liestal", "FR": "Fribourg", "GR": "Chur", "LU": "Luzern",
+            "SG": "St. Gallen", "SH": "Schaffhausen", "TI": "Bellinzona", "VD": "Lausanne",
+            "VS": "Sion", "ZH": "Zürich"}
 BLUE, ORANGE = "#257de0", "#f47230"                  # expected cost, perceived cost
 BAND_COLOURS = ["#1a5fae", "#257de0", "#4e91e2", "#79aeea", "#a6caf2", "#cfe3f8"]  # 2500 ... 300
 
@@ -46,7 +64,13 @@ def load_data():
     premiums = pd.read_csv(DATA_DIR / "premiums_2027.csv")
     expenses = pd.read_csv(DATA_DIR / "expenses_2025.csv")
     expenses = expenses[~expenses.age.isin(CHILD_AGES)]
-    return premiums, expenses
+    # Insurer names: FOPH, list of authorised health insurers (October 2026). The premium file has codes only.
+    insurers = pd.read_csv(DATA_DIR / "insurers_2026.csv")
+    names = dict(zip(insurers.insurer_id, insurers.insurer_name))
+    # Premium region of each municipality: FDHA ordinance on premium regions, annex (status 1 January 2026).
+    # Only cantons with more than one region are listed; the others are one region (PR_REG_0).
+    regions = pd.read_csv(DATA_DIR / "premium_regions_2026.csv")
+    return premiums, expenses, names, regions
 
 
 @st.cache_data
@@ -64,69 +88,110 @@ def budget_exceed_bounds(F, premium, p, budget):
 
 
 try:
-    premiums_all, expenses = load_data()
+    premiums_all, expenses, insurer_names, region_table = load_data()
 except FileNotFoundError:
     st.error("The clean data files are missing. Run `python data.py` once to create them in data/clean/.")
     st.stop()
 
 
 # ---------------------------------------------------------------------------
-# Sidebar: inputs
+# Inputs: four steps at the top of the page, results underneath
 # ---------------------------------------------------------------------------
-with st.sidebar:
-    st.header("1. Your profile")
+st.title("Deduce Your Deductible!")
+st.caption("This is a dashboard to help you deduce your optimal deductible for Swiss basic health insurance, for adults. " \
+           " All data used are from the Federal Office of Public Health (FOPH). Amounts are displayed in CHF per year." \
+           "To help us present the results most applicable to you, please answer the questions below as accurately as possible. The tool will then calculate your best deductible based on your profile, insurance options, and attitude to risk. " \
+           "The results are approximate, and the tool does not replace professional advice.")
+
+with st.container(border=True):
+    st.subheader("1. Your profile")
+    c1, c2, c3 = st.columns(3)
     ages = sorted(expenses.age.unique(), key=lambda a: int(a[:2]))
-    age = st.selectbox("Age group", ages, index=ages.index("26-30"))
-    sex = st.radio("Sex", ["Woman", "Man"], index=1, horizontal=True)
-    hospitalised = st.checkbox(
-        "Hospitalised last year",
-        help="At least three consecutive nights in hospital during the previous year.")
+    age = c1.selectbox("Age group", ages, index=ages.index("26-30"))
+    sex = c2.radio("Sex", ["Woman", "Man"], index=1, horizontal=True)
+    c3.markdown(
+        '<div style="font-size:14px; font-weight:600; line-height:1.4;">'
+        'Hospitalised last year for at least three<br>consecutive nights?'
+        '</div>',
+        unsafe_allow_html=True)
+    hospitalised = c3.checkbox("Yes")
+
+    with st.expander("See the list of long-term conditions (FOPH pharmaceutical cost groups)"):
+        half = (len(PCG_CONDITIONS) + 1) // 2
+        left, right = st.columns(2)
+        left.markdown("\n".join(f"- {c}" for c in PCG_CONDITIONS[:half]))
+        right.markdown("\n".join(f"- {c}" for c in PCG_CONDITIONS[half:]))
+        st.caption("Source: FOPH, list of pharmaceutical cost groups (PCG list), Annex 1 of the "
+                   "VORA-EDI, version applicable to risk equalisation 2025.")
     pcg = st.checkbox(
-        "Regular medication for a chronic condition",
-        help="Approximates the FOPH's pharmaceutical cost groups (PCG): medication bought in the "
-             "previous year that indicates a chronic illness.")
+        "In the past year, I took medication for at least about six months for one or more of "
+        "the conditions listed above")
 
-    st.header("2. Your insurance")
-    canton = st.selectbox("Canton", sorted(premiums_all.canton.unique()),
-                          index=sorted(premiums_all.canton.unique()).index("VD"))
-    regions = sorted(premiums_all[premiums_all.canton == canton].region.unique())
-    region = st.selectbox(
-        "Premium region", regions,
-        format_func=lambda r: "Whole canton" if r == "PR_REG_0" else f"Region {r[-1]}")
+with st.container(border=True):
+    st.subheader("2. Your insurance")
+    c1, c2, c3 = st.columns(3)
+    cantons = sorted(premiums_all.canton.unique())
+    canton = c1.selectbox("Canton", cantons, index=cantons.index("VD"))
+    # Premiums depend on the premium region, which is set by the municipality of residence.
+    towns = region_table[region_table.canton == canton].sort_values("municipality")
+    if towns.empty:                                    # canton with a single premium region
+        region = "PR_REG_0"
+        c2.selectbox("Municipality", ["N/A"], disabled=True,
+                     help="This canton has a single premium region, so your municipality "
+                          "does not affect your premium.")
+    else:
+        names_list = towns.municipality.tolist()
+        default = names_list.index(CAPITALS[canton]) if CAPITALS.get(canton) in names_list else 0
+        town = c2.selectbox("Municipality", names_list, index=default,
+                            help="Your municipality of residence sets your premium region. "
+                                 "Type to search.")
+        region_nr = int(towns.loc[towns.municipality == town, "region"].iloc[0])
+        region = f"PR_REG_{region_nr}"
+        c2.caption(f"Premium region {region_nr}")
     models = [k for k in MODEL_LABELS if k in premiums_all.model.unique()]
-    model_type = st.selectbox("Insurance model", models, format_func=MODEL_LABELS.get)
-    accident = st.checkbox(
-        "Include accident cover",
-        help="People employed at least 8 hours a week are usually covered for accidents by "
-             "their employer, so most working adults leave this unticked.")
+    model_type = c3.selectbox("Insurance model", models, format_func=MODEL_LABELS.get)
 
+    c1, c2, c3 = st.columns(3)
+    accident = c3.checkbox(
+        "Include accident cover")
     age_class = "young_adult" if age == "21-25" else "adult"
     schedules = premium_schedule(premiums_all, canton, region, age_class, accident, model_type)
     if schedules.empty:
         st.error("No insurer offers all six deductibles for this combination. "
-                 "Try another model or region.")
+                 "Try another insurance model.")
         st.stop()
 
-    # Default insurer: the one whose CHF 300 premium is the median (a real schedule, not a mix)
-    order = schedules.sort_values(300).index.tolist()
-    labels = [f"Insurer {i} – {name}" for i, _, name in order]
-    choice = st.selectbox("Insurer and tariff", range(len(order)), index=len(order) // 2,
-                          format_func=lambda k: labels[k],
-                          help="Sorted from cheapest to most expensive CHF 300 premium. "
-                               "The default is the median insurer.")
-    premiums = {F: float(schedules.loc[order[choice], F]) for F in DEDUCTIBLES_ADULT}
+    # Insurer (company), then its tariff (product). Within one insurer, model and region,
+    # every tariff name is unique, so the pair identifies exactly one premium schedule.
+    name_of = lambda i: insurer_names.get(i, f"Insurer {i}")
+    insurer_ids = sorted(schedules.index.get_level_values("insurer_id").unique(), key=name_of)
+    by_p300 = schedules[300].groupby(level="insurer_id").min().sort_values()
+    default_insurer = by_p300.index[len(by_p300) // 2]          # median insurer by premium
+    insurer = c1.selectbox("Insurer", insurer_ids, index=insurer_ids.index(default_insurer),
+                           format_func=name_of)
+    own = schedules.xs(insurer, level="insurer_id", drop_level=False)
+    keys = own.index.tolist()
+    tariff_label = lambda name: MODEL_LABELS["BASE"] if name == "BASE" else name
+    k = c2.selectbox("Tariff name", range(len(keys)), format_func=lambda j: tariff_label(keys[j][2]),
+                     disabled=len(keys) == 1)
+    tariff_key = keys[k]
+    premiums = {F: float(schedules.loc[tariff_key, F]) for F in DEDUCTIBLES_ADULT}
 
-    st.header("3. Your attitude to risk")
+with st.container(border=True):
+    st.subheader("3. Your attitude to risk")
     st.markdown("Heads, you pay nothing. Tails, you pay **CHF 2,000**. "
                 "What is the most you would pay *for sure* to avoid this bet?")
-    w = st.number_input("Your answer (CHF)", min_value=1001, max_value=1999, value=1400, step=25,
+    c1, _ = st.columns([1, 2])
+    w = c1.number_input("Your answer (CHF)", min_value=1001, max_value=1999, value=1400, step=25,
                         help="CHF 1,000 means you only care about the average. The closer to "
                              "CHF 2,000, the more you dislike risk. Answers outside 1,001–1,999 "
                              "do not define a risk-averse attitude, so they are not allowed.")
 
-    st.header("4. Budget (optional)")
-    use_budget = st.checkbox("Compare with a yearly budget")
-    budget = st.number_input("Most you can spend in a year: premium + deductible + co-payments (CHF)",
+with st.container(border=True):
+    st.subheader("4. Budget (optional)")
+    c1, c2 = st.columns([1, 2])
+    use_budget = c1.checkbox("Compare with a yearly budget")
+    budget = c2.number_input("Most you can spend in a year: premium + deductible + co-payments (CHF)",
                              min_value=0, value=int(premiums[300]) + 1000, step=100,
                              disabled=not use_budget)
 
@@ -148,9 +213,8 @@ best_high = m.best_deductible(premiums, p, a, "upper")[0]
 # ---------------------------------------------------------------------------
 # Main page
 # ---------------------------------------------------------------------------
-st.title("Which deductible should I choose?")
-st.caption("Swiss basic health insurance, adults. Premiums 2027 and medical costs 2025 from the "
-           "Federal Office of Public Health (FOPH). Amounts in CHF per year.")
+st.divider()
+st.header("Your results")
 
 if row["small_sample"]:
     st.warning(f"Only {int(row['n']):,} people in the data have this profile, "
@@ -213,20 +277,21 @@ with tab_results:
     lows = np.array([m.expected_cost_bounds(F, premiums[F], p)[0] for F in DEDUCTIBLES_ADULT])
     highs = np.array([m.expected_cost_bounds(F, premiums[F], p)[1] for F in DEDUCTIBLES_ADULT])
     mids = np.array([ec[F] for F in DEDUCTIBLES_ADULT])
-    x = [f"{F:,}" for F in DEDUCTIBLES_ADULT]
+    x = DEDUCTIBLES_ADULT
     fig = go.Figure()
     fig.add_trace(go.Scatter(
         x=x, y=mids, name="Average cost", mode="lines+markers",
         line=dict(color=BLUE, width=2), marker=dict(size=9),
         error_y=dict(type="data", array=highs - mids, arrayminus=mids - lows, thickness=1.5, width=6),
-        hovertemplate="Deductible CHF %{x}<br>Average cost CHF %{y:,.0f}<extra></extra>"))
+        hovertemplate="Deductible CHF %{x:,}<br>Average cost CHF %{y:,.0f}<extra></extra>"))
     fig.add_trace(go.Scatter(
         x=x, y=[ce[F] for F in DEDUCTIBLES_ADULT], name="Perceived cost (your attitude to risk)",
         mode="lines+markers", line=dict(color=ORANGE, width=2), marker=dict(size=9),
-        hovertemplate="Deductible CHF %{x}<br>Perceived cost CHF %{y:,.0f}<extra></extra>"))
+        hovertemplate="Deductible CHF %{x:,}<br>Perceived cost CHF %{y:,.0f}<extra></extra>"))
     fig.update_layout(
         title="Average and perceived cost by deductible",
-        xaxis_title="Deductible (CHF)", yaxis_title="CHF per year", yaxis_tickformat=",",
+        xaxis=dict(title="Deductible (CHF)", tickvals=DEDUCTIBLES_ADULT, tickformat=","),
+        yaxis_title="CHF per year", yaxis_tickformat=",",
         legend=dict(orientation="h", y=-0.25), margin=dict(t=50, b=10), hovermode="x unified")
     st.plotly_chart(fig)
 
@@ -305,8 +370,12 @@ with tab_method:
     st.markdown("""
 **Sources**
 - Premiums: FOPH, *Health insurance premiums*, opendata.swiss, file Prämien_CH (premium year 2027).
+- Insurer names: FOPH, *Verzeichnis der zugelassenen Krankenversicherer* (October 2026).
+- Premium regions: annex of the FDHA ordinance on premium regions (SR 832.106), status 1 January 2026.
 - Medical costs: FOPH, EFIND 2025, Table 3.6 (gross costs per insured person by age, sex,
   hospitalisation and PCG).
+- Long-term conditions: FOPH, list of pharmaceutical cost groups (PCG list), Annex 1 of the VORA-EDI,
+  version applicable to risk equalisation 2025.
 
 **Main assumptions and limitations**
 - Costs are grouped in nine brackets; the main results use each bracket's midpoint, and the ranges show
@@ -315,5 +384,7 @@ with tab_method:
 - People with high deductibles often do not submit small bills, and healthier people choose high
   deductibles, so the cost data partly reflect the deductibles people already chose.
 - The cost formula ignores the daily hospital contribution and the higher co-payment on some medicines.
+- The medication question approximates the official PCG status, which depends on the exact medicines
+  and number of doses bought.
 - Risk aversion is measured with one question, which is why the switching points are shown.
 """)

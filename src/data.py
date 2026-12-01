@@ -6,6 +6,9 @@ Sources (FOPH):
   Premiums in the file are MONTHLY, in CHF.
 - Expenses: "Financial year 2025 - Gross costs per insured person by age, sex,
   hospitalisation and PCGs" (Table 3.6 Brutto, EFIND 2025).
+- Premium regions: annex of the FDHA ordinance on premium regions (SR 832.106), machine-readable
+  Excel version "Anhang EDI Ver. über die PrReg", status 1 January 2026. It lists the municipalities
+  of the cantons with more than one premium region; all other cantons form a single region.
 """
 
 from pathlib import Path
@@ -137,6 +140,43 @@ def expense_distribution(expenses, age, sex, hospitalised, pcg=None):
 
 
 # ---------------------------------------------------------------------------
+# Premium regions (annex of the FDHA ordinance on premium regions)
+# ---------------------------------------------------------------------------
+def load_premium_regions(path):
+    """Read the Excel annex of the FDHA ordinance on premium regions and return a tidy table.
+
+    Columns: canton, bfs_nr (official municipality number), municipality, region (1, 2 or 3).
+    Only cantons with more than one premium region appear; the others are one region
+    (code PR_REG_0 in the premium file).
+    """
+    raw = pd.read_excel(path, sheet_name=0, header=None)   # first sheet; the second lists mergers
+
+    # The header row is the one starting with "Kanton" (above it: explanatory text in DE/FR)
+    header_row = raw.index[raw.iloc[:, 0].astype(str).str.startswith("Kanton")][0]
+    df = raw.iloc[header_row + 1:, :4].copy()
+    df.columns = ["canton", "bfs_nr", "municipality", "region"]
+    df = df.dropna(subset=["municipality"])
+
+    df["canton"] = df["canton"].astype(str).str.strip()
+    df["municipality"] = df["municipality"].astype(str).str.strip()
+    df["bfs_nr"] = df["bfs_nr"].astype(int)
+    df["region"] = df["region"].astype(int)
+
+    # Sanity checks
+    assert df["region"].isin([1, 2, 3]).all(), "unexpected region number"
+    assert not df.duplicated(["canton", "municipality"]).any(), "duplicate municipality"
+    return df.sort_values(["canton", "municipality"]).reset_index(drop=True)
+
+
+def check_regions(regions, premiums):
+    """Cantons whose regions differ between the annex and the premium file (should be empty)."""
+    annex = regions.groupby("canton")["region"].apply(lambda r: {f"PR_REG_{i}" for i in r})
+    prem = premiums.groupby("canton")["region"].apply(set)
+    single = {"PR_REG_0"}
+    return [c for c in prem.index if prem[c] != annex.get(c, single)]
+
+
+# ---------------------------------------------------------------------------
 # Export clean CSV files
 # ---------------------------------------------------------------------------
 if __name__ == "__main__":
@@ -154,3 +194,10 @@ if __name__ == "__main__":
     print("expenses:", expenses.shape,
           "| rows with masked cells:", int((expenses.n_masked > 0).sum()),
           "| small samples:", int(expenses.small_sample.sum()))
+
+    # The downloaded file name contains an umlaut ("über"), so find it by pattern
+    annex = next(raw_dir.glob("Anhang_EDI*PrReg*.xlsx"))
+    regions = load_premium_regions(annex)
+    regions.to_csv(out_dir / "premium_regions_2026.csv", index=False)
+    print("premium regions:", regions.shape, "| cantons:", regions.canton.nunique(),
+          "| mismatches with the premium file:", check_regions(regions, premiums) or "none")
