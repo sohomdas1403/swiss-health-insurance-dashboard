@@ -452,6 +452,9 @@ def data_and_assumptions():
 - People with high deductibles often do not submit small bills, and healthier people choose high
   deductibles, so the cost data partly reflect the deductibles people already chose.
 - The cost formula ignores the daily hospital contribution and the higher co-payment on some medicines.
+- The medical cost data are not split by insurance model. Treatment prices are the same in every model,
+  but going through a family doctor or telmed service first may reduce the care you use a little, so for
+  these models the tool may slightly overstate the costs you pay yourself.
 - The medication question approximates the official PCG status, which depends on the exact medicines
   and number of doses bought.
 - Risk aversion is measured with one question, which is why the switching points are shown.
