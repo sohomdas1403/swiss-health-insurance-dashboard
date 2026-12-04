@@ -24,7 +24,7 @@ _HERE = Path(__file__).resolve().parent
 DATA_DIR = next((d for d in [_HERE / "data" / "clean", _HERE.parent / "data" / "clean"] if d.exists()),
                 _HERE.parent / "data" / "clean")
 CHILD_AGES = ["00-05", "06-10", "11-15", "16-20"]   # not adults, or a mix (16-20): excluded
-ROBUST_MARGIN_CHF = 50     # an answer closer than this to a switching point = "both defensible"
+ROBUST_MARGIN_CHF = 100     # an answer closer than this to a switching point = "both defensible"
 
 MODEL_LABELS = {
     "BASE": "Standard (free choice of doctor)",
