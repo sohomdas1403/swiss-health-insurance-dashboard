@@ -239,7 +239,8 @@ def home():
             "this coin flip completely by paying a certain amount between 1,000–1,999 CHF. What is the highest "
             "amount you would be willing to pay to avoid the coin flip?")
         c1, _ = st.columns([1, 2])
-        w = c1.number_input("Your answer (CHF)", min_value=1000, max_value=1999, value=1400, step=25)
+        w = c1.number_input("Your answer (CHF)", min_value=1000, max_value=1999, value=None, step=25,
+                            placeholder="Enter an amount between 1,000 and 1,999")
 
     with st.container(border=True):
         st.subheader("4. Budget")
@@ -254,6 +255,12 @@ def home():
                                  disabled=not use_budget)
 
 
+    # The coin-flip box starts empty: wait for an answer before calculating anything
+    if w is None:
+        st.divider()
+        st.info("Enter your answer to the coin-flip question in step 3 to see your results.")
+        st.stop()
+
     # ---------------------------------------------------------------------------
     # Calculations (all in model.py)
     # ---------------------------------------------------------------------------
@@ -266,6 +273,10 @@ def home():
     robust = m.robustness(w, thresholds)
     best_low = m.best_deductible(premiums, p, a, "lower")[0]
     best_high = m.best_deductible(premiums, p, a, "upper")[0]
+    # Exact check: bounds on E[C(best)] - E[C(F)] for every other deductible F, comparing both at the
+    # same medical expenses. If the upper bound is not below 0, F may be just as cheap.
+    diff = {F: m.difference_bounds(best_avg, F, premiums, p) for F in DEDUCTIBLES_ADULT if F != best_avg}
+    close_calls = {F: (lo, hi) for F, (lo, hi) in diff.items() if hi >= 0}
 
 
     # ---------------------------------------------------------------------------
@@ -278,17 +289,25 @@ def home():
         st.warning(f"Only {int(row['n']):,} people in the data have this profile, "
                    "so its probabilities are less reliable.")
 
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Cheapest on average", f"CHF {best_avg:,}",
+    c1, c2 = st.columns(2)
+    c1.metric("Deductible with lowest expected cost", f"CHF {best_avg:,}",
               f"{ec[best_avg] - ec[300]:+,.0f} vs CHF 300 deductible", delta_color="inverse")
-    c2.metric("Best for your attitude to risk", f"CHF {best_you:,}")
-    c2.caption(f"Perceived cost {chf(ce[best_you])} per year")
-    c3.metric("Your risk aversion a", f"{a:.5f}")
-    c3.caption(f"From your coin-flip answer of {chf(w)}")
+    for F, (lo, hi) in close_calls.items():
+        c1.caption(f"CHF {F:,} may be just as cheap: depending on how bills are spread within the cost "
+                   f"brackets, it could be up to {chf(hi)} cheaper or {chf(-lo)} more expensive per year.")
+    c2.metric("Best deductible for your attitude to risk", f"CHF {best_you:,}")
+    if best_you == best_avg:
+        c2.caption("Same as the lowest expected cost: you do not need to pay extra to suit "
+                   "your attitude to risk.")
+    else:
+        extra = ec[best_you] - ec[best_avg]
+        worst_saving = (premiums[best_avg] + best_avg) - (premiums[best_you] + best_you)
+        c2.caption(f"You pay {chf(extra)} more per year on average to reduce your risk: "
+                   f"your worst possible year is {chf(worst_saving)} cheaper.")
 
     # How reliable is the recommendation?
     if robust is None:
-        st.success(f"CHF {best_you:,} is the best choice for every answer between CHF 1,001 and 1,999.")
+        st.success(f"CHF {best_you:,} is the best choice for every answer between CHF 1,000 and 1,999.")
     else:
         t, dist = robust["nearest"], robust["distance_chf"]
         other = t["to"] if t["from"] == best_you else t["from"]
@@ -304,7 +323,7 @@ def home():
                 "Treat the recommendation as approximate.")
 
     tab_results, tab_switch, tab_exact, tab_data = st.tabs(
-        ["Results", "When does the advice change?", "Exact check (average cost)", "Your cost data"])
+        ["Results", "When does the advice change?", "Exact check (expected cost)", "Medical costs of people like you"])
 
     # --- Results ---------------------------------------------------------------
     with tab_results:
@@ -313,24 +332,28 @@ def home():
             lo, hi = m.expected_cost_bounds(F, premiums[F], p)
             r = {"Deductible": f"CHF {F:,}",
                  "Premium": premiums[F],
-                 "Average cost": ec[F],
-                 "Average cost range": f"{lo:,.0f} – {hi:,.0f}",
-                 "Perceived cost": ce[F],
-                 "Cost of the risk": ce[F] - ec[F],
-                 "Worst case": premiums[F] + F + m.COPAY_CAP}
+                 "Expected cost": ec[F],
+                 "Expected cost range": f"{lo:,.0f} – {hi:,.0f}",
+                 "Risk-adjusted cost": ce[F],
+                 "Worst-Case Yearly Expense": premiums[F] + F + m.COPAY_CAP}
             if use_budget:
                 plo, phi = budget_exceed_bounds(F, premiums[F], p, budget)
                 r["Chance of exceeding budget"] = f"{100 * plo:.0f}% – {100 * phi:.0f}%"
             rows.append(r)
         table = pd.DataFrame(rows)
         money = {c: st.column_config.NumberColumn(c, format="%,.0f")
-                 for c in ["Premium", "Average cost", "Perceived cost", "Cost of the risk", "Worst case"]}
+                 for c in ["Premium", "Expected cost", "Risk-adjusted cost", "Worst-Case Yearly Expense"]}
         st.dataframe(table, hide_index=True, column_config=money)
-        st.caption("Average cost: premium plus expected deductible and co-payments, with brackets at their "
-                   "midpoints. Range: everyone at the bottom or the top of their bracket. Perceived cost: "
-                   "the sure amount you would find as good as the uncertain cost, given your answer. "
-                   "Worst case: premium + deductible + CHF 700 co-payment cap (excluding the daily "
-                   "hospital contribution).")
+        st.caption(
+            "- **Expected cost:** uses the midpoint of each cost bracket in the FOPH data.\n"
+            "- **Expected cost range:** regardless of how people's expenses are distributed within each "
+            "cost category defined by the FOPH, your expected cost falls within this range.\n"
+            "- **Risk-adjusted cost:** this is not an amount you pay or are expected to pay, but your "
+            "perceived cost of this option, accounting for risk and priced in CHF.\n"
+            "- The deductible with the lowest risk-adjusted cost is the best one for your attitude to risk.\n"
+            "- **Worst-Case Yearly Expense:** the highest yearly expense you may incur under basic "
+            "insurance, excluding the daily hospital contribution and care that is not covered by "
+            "basic insurance.")
 
         lows = np.array([m.expected_cost_bounds(F, premiums[F], p)[0] for F in DEDUCTIBLES_ADULT])
         highs = np.array([m.expected_cost_bounds(F, premiums[F], p)[1] for F in DEDUCTIBLES_ADULT])
@@ -338,16 +361,16 @@ def home():
         x = DEDUCTIBLES_ADULT
         fig = go.Figure()
         fig.add_trace(go.Scatter(
-            x=x, y=mids, name="Average cost", mode="lines+markers",
+            x=x, y=mids, name="Expected cost", mode="lines+markers",
             line=dict(color=BLUE, width=2), marker=dict(size=9),
             error_y=dict(type="data", array=highs - mids, arrayminus=mids - lows, thickness=1.5, width=6),
-            hovertemplate="Deductible CHF %{x:,}<br>Average cost CHF %{y:,.0f}<extra></extra>"))
+            hovertemplate="Deductible CHF %{x:,}<br>Expected cost CHF %{y:,.0f}<extra></extra>"))
         fig.add_trace(go.Scatter(
-            x=x, y=[ce[F] for F in DEDUCTIBLES_ADULT], name="Perceived cost (your attitude to risk)",
+            x=x, y=[ce[F] for F in DEDUCTIBLES_ADULT], name="Risk-adjusted cost (your attitude to risk)",
             mode="lines+markers", line=dict(color=ORANGE, width=2), marker=dict(size=9),
-            hovertemplate="Deductible CHF %{x:,}<br>Perceived cost CHF %{y:,.0f}<extra></extra>"))
+            hovertemplate="Deductible CHF %{x:,}<br>Risk-adjusted cost CHF %{y:,.0f}<extra></extra>"))
         fig.update_layout(
-            title="Average and perceived cost by deductible",
+            title="Expected and risk-adjusted cost by deductible",
             xaxis=dict(title="Deductible (CHF)", tickvals=DEDUCTIBLES_ADULT, tickformat=","),
             yaxis_title="CHF per year", yaxis_tickformat=",",
             legend=dict(orientation="h", y=-0.25), margin=dict(t=50, b=10), hovermode="x unified")
@@ -381,46 +404,30 @@ def home():
         if thresholds:
             st.dataframe(pd.DataFrame([{
                 "Switch": f"CHF {t['from']:,} → CHF {t['to']:,}",
-                "Answer w* (CHF)": f"{t['w_star']:,.0f}",
-                "Risk aversion a*": f"{t['a_star']:.5f}"} for t in thresholds]), hide_index=True)
-            st.caption("Switching points are searched for answers up to about CHF 1,930 (a ≤ 0.01).")
+                "If your answer is above (CHF)": f"{t['w_star']:,.0f}"} for t in thresholds]),
+                hide_index=True)
         else:
             st.write(f"No switch: CHF {best_avg:,} is best for every answer.")
 
     # --- Exact check -----------------------------------------------------------
     with tab_exact:
-        st.markdown(f"Does **CHF {best_avg:,}** stay cheapest on average whatever people spend inside "
-                    "each bracket? Each row bounds the difference in average cost against another "
+        st.markdown(f"Does **CHF {best_avg:,}** keep the lowest expected cost whatever people spend inside "
+                    "each bracket? Each row bounds the difference in expected cost against another "
                     "deductible, comparing both at the same medical expenses.")
         diff_rows = []
-        for F in DEDUCTIBLES_ADULT:
-            if F == best_avg:
-                continue
-            lo, hi = m.difference_bounds(best_avg, F, premiums, p)
+        for F, (lo, hi) in diff.items():
             verdict = "Always cheaper" if hi < 0 else ("Not certain" if lo < 0 else "Always more expensive")
             diff_rows.append({"Compared with": f"CHF {F:,}",
-                              "Difference in average cost (CHF)": f"{lo:+,.0f} to {hi:+,.0f}",
+                              "Difference in expected cost (CHF)": f"{lo:+,.0f} to {hi:+,.0f}",
                               "Verdict": verdict})
         st.dataframe(pd.DataFrame(diff_rows), hide_index=True)
 
-        concave, slopes = m.is_concave(premiums, p)
-        share = m.premium_discount_check(premiums)
-        st.markdown("**Theory check on this insurer's real premiums**")
-        st.write(f"- Share of the maximum legal discount granted: "
-                 + ", ".join(f"CHF {F:,}: {100 * v['share_of_max']:.0f}%" for F, v in share.items()))
-        st.write(f"- Average cost is concave across the six deductibles: **{'yes' if concave else 'no'}**. "
-                 + ("So only CHF 300 or CHF 2,500 can be cheapest on average." if concave else
-                    "This insurer's discounts shrink at some level, so an intermediate deductible can "
-                    "be cheapest on average."))
-
-    # --- Your cost data --------------------------------------------------------
+    # --- Medical costs of people like you ---------------------------------------
     with tab_data:
         st.markdown("**Your profile's medical cost distribution** (share of people in each bracket)")
         st.dataframe(pd.DataFrame({"Gross costs (CHF)": BRACKET_LABELS,
                                    "Share": [f"{100 * x:.2f}%" for x in p]}).T, hide_index=False)
-        st.caption(f"Profile size in the data: {int(row['n']):,} people. "
-                   f"Average gross cost: {chf(row['mean_cost'])}.")
-        st.caption("Sources, assumptions and limitations are on the **Data & Assumptions** page (top of the screen).")
+        st.caption(f"Profile size in the data: {int(row['n']):,} people.")
 
 
 # ---------------------------------------------------------------------------

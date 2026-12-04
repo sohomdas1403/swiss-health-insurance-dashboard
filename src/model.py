@@ -10,7 +10,8 @@ Part 1 - expected cost:
 Part 2 - risk aversion:
 - CARA certainty equivalent CE_a(F) (for a = 0 it equals the expected cost)
 - Coin-flip calibration of the risk-aversion coefficient a (bisection)
-- Critical coefficients a* where the recommended deductible changes
+- Critical answers w* (and coefficients a*) where the recommended deductible changes,
+  searched over every coin-flip answer from 1'000 to 1'999
 
 The expected-cost part (bounds per cost bracket) will be added from Adrian's formulas.
 All amounts are in CHF per year. Probabilities p are the 9 bracket shares from data.py.
@@ -194,18 +195,24 @@ def best_deductible(premiums, p, a=0.0, values="mid"):
     return min(ce, key=ce.get), ce
 
 
-def critical_thresholds(premiums, p, a_max=0.01, n_grid=4001, values="mid", tol=1e-12):
-    """Values a* where the optimal deductible changes, found on a grid then refined by
-    bisection on D(a) = CE_a(F1) - CE_a(F2). Each a* is also translated into the
-    coin-flip answer w* = w(a*)."""
-    grid = np.linspace(0.0, a_max, n_grid)
-    best = [best_deductible(premiums, p, a, values)[0] for a in grid]
+def critical_thresholds(premiums, p, w_min=1000, w_max=1999, step=1, values="mid", tol=1e-12):
+    """Coin-flip answers w* (and coefficients a*) where the optimal deductible changes.
+
+    1. Grid over the answers: every answer from w_min to w_max in steps of `step` CHF
+       (default: every whole franc from 1'000 to 1'999), turned into its a with a_from_answer.
+    2. Wherever the best deductible differs between two neighbouring answers, the exact switch
+       is found by bisection on D(a) = CE_a(F1) - CE_a(F2) between their two values of a.
+    Each a* is translated back into the coin-flip answer w* = w(a*).
+    """
+    answers = np.arange(w_min, w_max + step, step)
+    a_grid = [a_from_answer(w) for w in answers]          # w_min = 1'000 gives a = 0
+    best = [best_deductible(premiums, p, a, values)[0] for a in a_grid]
     out = []
-    for k in range(1, n_grid):
+    for k in range(1, len(answers)):
         F1, F2 = best[k - 1], best[k]
         if F1 == F2:
             continue
-        lo, hi = grid[k - 1], grid[k]
+        lo, hi = a_grid[k - 1], a_grid[k]
         D = lambda a: certainty_equivalent(F1, premiums[F1], p, a, values) - \
             certainty_equivalent(F2, premiums[F2], p, a, values)
         while hi - lo > tol:
