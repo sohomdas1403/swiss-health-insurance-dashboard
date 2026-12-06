@@ -155,6 +155,10 @@ header[data-testid="stHeader"] {{ background: transparent; }}
 [data-testid="stTooltipContent"] ul {{ column-count: 2; column-gap: 2rem; margin: 0; padding: 0 0 .8rem 0;
                                      list-style: none; }}
 [data-testid="stTooltipContent"] li {{ break-inside: avoid; margin: 0 0 .1rem 0; font-size: .86rem; }}
+.pcg-list {{ font-size: .82rem; line-height: 1.3; color: {INK}; }}
+.pcg-list p {{ margin: 0 0 .4rem 0; color: {MUTED}; }}
+.pcg-list ul {{ columns: 2; column-gap: 1rem; margin: 0; padding-left: 1rem; }}
+.pcg-list li {{ break-inside: avoid; margin: 0 0 .15rem 0; }}
 .hint {{ color: {MUTED}; font-size: .84rem; line-height: 1.45; background: {PALE};
         border-radius: 10px; padding: .55rem .75rem; margin-top: .2rem; }}
 .card-sub {{ color: {MUTED}; font-size: .87rem; margin-bottom: .4rem; }}
@@ -180,6 +184,12 @@ button[aria-checked="false"]:hover, button[aria-pressed="false"]:hover {{
 .eyebrow {{ font-size: .76rem; letter-spacing: .09em; text-transform: uppercase; font-weight: 700; color: {LIGHT}; }}
 .hero .big {{ font-size: 3rem; font-weight: 800; line-height: 1.05; margin: .25rem 0 .35rem 0; }}
 .hero .sub {{ color: #DCE6F3; font-size: .98rem; }}
+.hero .one {{ display: flex; gap: .3rem; white-space: nowrap; font-size: .92rem; }}
+.hero .one .ins {{ overflow: hidden; text-overflow: ellipsis; min-width: 0; }}
+.hero .one .prem {{ flex-shrink: 0; }}
+.hero .alt {{ color: #DCE6F3; font-size: .88rem; margin-top: .7rem; padding-top: .55rem;
+             border-top: 1px solid rgba(255,255,255,.22); }}
+.hero .alt b {{ color: white; }}
 .badge {{ display: inline-block; border-radius: 999px; padding: .28rem .8rem; font-size: .86rem;
          font-weight: 700; margin-top: .9rem; }}
 .badge.good {{ background: #DDF1E4; color: {GOOD}; }}
@@ -309,8 +319,11 @@ with col_you:
                                "**Long-term medication:** a treatment taken for about six months or more "
                                "for a chronic condition.")
         hospitalised, pcg = HOSP in health, MEDS in health
-        st.caption("Which conditions count as long-term?",
-                   help="Chronic conditions on the official FOPH list:\n\n" + "\n".join(f"- {c}" for c in PCG_CONDITIONS))
+        with st.expander("Which conditions count as long-term?"):
+            st.markdown('<div class="pcg-list"><p>Chronic conditions on the official FOPH list '
+                        '(pharmaceutical cost groups):</p><ul>'
+                        + "".join(f"<li>{c}</li>" for c in PCG_CONDITIONS) + "</ul></div>",
+                        unsafe_allow_html=True)
 
 with col_ins:
     with st.container(key="card_ins"):
@@ -364,7 +377,7 @@ with col_risk:
                     '<div class="card-sub">Consider a coin flip: heads, you pay nothing; tails, you pay '
                     'CHF 2\'000. What is the <b>maximum</b> amount you would pay to avoid the coin flip?'
                     '</div>', unsafe_allow_html=True)
-        w = st.slider("Your answer", 1000, 1999, 1000, step=25, format="CHF %d")
+        w = st.slider("Your answer", 1000, 1999, 1000, step=1, format="CHF %d")
         persona, colour, detail = risk_persona(w)
         st.markdown(f'<div class="persona" style="background:{colour}">{persona}<span>{detail}</span></div>',
                     unsafe_allow_html=True)
@@ -432,18 +445,25 @@ badge = ('<span class="badge close">Close call: see details below</span>' if alt
 if not answered:
     badge += ' <span class="badge info">Based on expected cost only</span>'
 
-ce_line = (f'<div class="sub" style="margin-top:.45rem">Risk-adjusted cost {chf(ce[rec])}: '
-           f'the lowest of the six deductibles</div>' if answered else "")
+ce_line = (f'<div class="sub" style="margin-top:.45rem">Risk-adjusted cost {chf(ce[rec])}</div>'
+           if answered else "")
+
+# When the risk-adjusted recommendation differs from the lowest expected cost, say so explicitly
+differs = answered and rec != best_avg
+eyebrow = ("Given your level of risk tolerance, we recommend:" if differs else "Recommended deductible")
+alt_line = (f'<div class="alt">But the deductible with the lowest expected cost is: <b>{chf(best_avg)}</b> '
+            f'(expected cost {chf(ec[rec] - ec[best_avg])} lower)</div>' if differs else "")
 
 left, right = st.columns([1.05, 1.7], gap="medium")
 with left:
     st.markdown(f"""
     <div class="hero">
-      <div class="eyebrow">Recommended deductible</div>
+      <div class="eyebrow">{eyebrow}</div>
       <div class="big">CHF {num(rec)}</div>
-      <div class="sub">with {name_of(insurer)}<br>
-      annual premium {chf(premiums[rec])} ({chf(premiums[rec] / 12)} per month)</div>
+      <div class="sub one"><span class="ins" title="{name_of(insurer)}">with {name_of(insurer)}</span>
+      <span class="prem">· {chf(premiums[rec] / 12)} per month ({chf(premiums[rec])} per year)</span></div>
       {ce_line}
+      {alt_line}
       {badge}
     </div>""", unsafe_allow_html=True)
 with right:
@@ -643,3 +663,4 @@ st.caption("Not included: the hospital contribution of CHF 15 per day and servic
 st.markdown('<div class="footer">Data: Federal Office of Public Health (FOPH): premiums 2027 and medical '
             'costs per insured person 2025 (EFIND).</div>',
             unsafe_allow_html=True)
+
