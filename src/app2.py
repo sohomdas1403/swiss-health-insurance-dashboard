@@ -148,9 +148,15 @@ st.markdown(f"""
 /* Page and type */
 .stApp {{ font-family: {BODY_FONT}; font-feature-settings: "tnum" 1, "lnum" 1; }}
 .stApp p, .stApp label, .stApp input, .stApp textarea, .stApp button {{ font-family: {BODY_FONT}; }}
-.block-container {{ padding-top: 2.4rem; max-width: 1200px; }}
+.block-container {{ padding-top: 5rem; max-width: 1200px; }}   /* room for the top bar */
 h1, h2, h3 {{ color: {NAVY}; }}
-header[data-testid="stHeader"] {{ background: transparent; }}
+/* Deep blue bar at the top holding the page buttons (Home, Data & Assumptions) */
+header[data-testid="stHeader"] {{ background: {NAVY} !important; }}
+[data-testid="stTopNavLink"], [data-testid="stTopNavLink"] * {{ color: #FFFFFF !important; }}
+[data-testid="stTopNavLink"] {{ background-color: transparent !important; }}
+[data-testid="stTopNavLink"]:hover {{ background-color: rgba(255, 255, 255, 0.15) !important; }}
+[data-testid="stTopNavLink"][aria-current="page"] {{ background-color: rgba(255, 255, 255, 0.25) !important; }}
+header[data-testid="stHeader"] button, header[data-testid="stHeader"] button * {{ color: #FFFFFF !important; }}
 
 /* Masthead: on the page itself, navy type, closed by a rule */
 .banner {{ padding: .2rem 0 1.6rem 0; margin-bottom: .4rem; border-bottom: 1px solid {RULE}; }}
@@ -402,416 +408,461 @@ def stage(kicker, title, sub="", level="main"):
 
 
 # ---------------------------------------------------------------------------
-# Title
+# Page 1 - Home: the three questions, the recommendation and the comparison
 # ---------------------------------------------------------------------------
-st.markdown("""
-<div class="banner">
-  <div class="overline">Swiss health insurance · 2027 premiums</div>
-  <h1>Deduce Your Deductible</h1>
-  <div class="tagline">Which health insurance deductible should you choose?</div>
-  <p>This tool compares the six deductibles available to adults, based on your profile, your insurance and
-  your attitude to risk. It uses official FOPH data on premiums and medical costs, and indicates how robust
-  the recommendation is.</p>
-</div>""", unsafe_allow_html=True)
+def home():
+    # ---------------------------------------------------------------------------
+    # Title
+    # ---------------------------------------------------------------------------
+    st.markdown("""
+    <div class="banner">
+      <div class="overline">Swiss health insurance · 2027 premiums</div>
+      <h1>Deduce Your Deductible</h1>
+      <div class="tagline">Which health insurance deductible should you choose?</div>
+      <p>This tool compares the six deductibles available to adults, based on your profile, your insurance and
+      your attitude to risk. It uses official FOPH data on premiums and medical costs, and indicates how robust
+      the recommendation is.</p>
+    </div>""", unsafe_allow_html=True)
 
 
-# ---------------------------------------------------------------------------
-# Inputs: one panel with three questions side by side, above the results
-# ---------------------------------------------------------------------------
-stage("", "Answer three questions", "The result below updates as soon as you change an answer.", level="first")
-inputs_panel = st.container(key="inputs")    # one panel, three columns of equal height
-col_you, col_ins, col_risk = inputs_panel.columns([1.15, 1.1, 1], gap="large")
+    # ---------------------------------------------------------------------------
+    # Inputs: one panel with three questions side by side, above the results
+    # ---------------------------------------------------------------------------
+    stage("", "Answer three questions", "The result below updates as soon as you change an answer.", level="first")
+    inputs_panel = st.container(key="inputs")    # one panel, three columns of equal height
+    col_you, col_ins, col_risk = inputs_panel.columns([1.15, 1.1, 1], gap="large")
 
-with col_you:
-    with st.container(key="card_you"):
-        st.markdown('<div class="card-title"><span class="step">1</span>About you</div>'
-                    '<div class="card-sub">Your profile determines your expected medical costs.</div>',
-                    unsafe_allow_html=True)
-        ages = sorted(expenses.age.unique(), key=lambda a: int(a[:2]))
-        age = st.select_slider("Age group", ages, value="26-30")
-        sex = st.segmented_control("Sex", ["Woman", "Man"], default="Man", required=True, width="stretch")
-        health = st.pills("In the previous year, did you have…", [HOSP, MEDS], selection_mode="multi",
-                          help="**3+ nights in hospital:** a hospital stay of at least three consecutive nights.  \n"
-                               "**Long-term medication:** a treatment taken for about six months or more "
-                               "for a chronic condition.")
-        hospitalised, pcg = HOSP in health, MEDS in health
-        with st.expander("Which conditions count as long‑term?"):
-            st.markdown('<div class="pcg-list"><p>Chronic conditions on the official FOPH list '
-                        '(pharmaceutical cost groups):</p><ul>'
-                        + "".join(f"<li>{c}</li>" for c in PCG_CONDITIONS) + "</ul></div>",
+    with col_you:
+        with st.container(key="card_you"):
+            st.markdown('<div class="card-title"><span class="step">1</span>About you</div>'
+                        '<div class="card-sub">Your profile determines your expected medical costs.</div>',
                         unsafe_allow_html=True)
+            ages = sorted(expenses.age.unique(), key=lambda a: int(a[:2]))
+            age = st.select_slider("Age group", ages, value="26-30")
+            sex = st.segmented_control("Sex", ["Woman", "Man"], default="Man", required=True, width="stretch")
+            health = st.pills("In the previous year, did you have…", [HOSP, MEDS], selection_mode="multi",
+                              help="**3+ nights in hospital:** a hospital stay of at least three consecutive nights.  \n"
+                                   "**Long-term medication:** a treatment taken for about six months or more "
+                                   "for a chronic condition.")
+            hospitalised, pcg = HOSP in health, MEDS in health
+            with st.expander("Which conditions count as long‑term?"):
+                st.markdown('<div class="pcg-list"><p>Chronic conditions on the official FOPH list '
+                            '(pharmaceutical cost groups):</p><ul>'
+                            + "".join(f"<li>{c}</li>" for c in PCG_CONDITIONS) + "</ul></div>",
+                            unsafe_allow_html=True)
 
-with col_ins:
-    with st.container(key="card_ins"):
-        st.markdown('<div class="card-title"><span class="step">2</span>Your insurance</div>'
-                    '<div class="card-sub">Your place of residence and insurer determine your premiums.</div>',
-                    unsafe_allow_html=True)
-        c1, c2 = st.columns(2)
-        canton_label = lambda c: f"{CANTON_NAMES.get(c, c)} ({c})"
-        cantons = sorted(premiums_all.canton.unique(), key=canton_label)
-        canton = c1.selectbox("Canton", cantons, index=cantons.index("VD"), format_func=canton_label)
-        towns = region_table[region_table.canton == canton].sort_values("municipality")
-        if towns.empty:
-            region, town = "PR_REG_0", None
-            c2.selectbox("Municipality", ["Whole canton"], disabled=True,
-                         help="This canton has a single premium region.")
-        else:
-            names_list = towns.municipality.tolist()
-            default = names_list.index(CAPITALS[canton]) if CAPITALS.get(canton) in names_list else 0
-            town = c2.selectbox("Municipality", names_list, index=default, key=f"town_{canton}",
-                                help="Your municipality determines your premium region. Type to search.")
-            region = f"PR_REG_{int(towns.loc[towns.municipality == town, 'region'].iloc[0])}"
-        models = [k for k in MODEL_SHORT if k in premiums_all.model.unique()]
-        model_type = st.pills("Insurance model", models, default="BASE", required=True,
-                              format_func=MODEL_SHORT.get,
-                              help="The Family doctor, Telmed and Flexible models offer lower premiums; in "
-                                   "return, you first consult a designated point of contact.")
-        age_class = "young_adult" if age == "21-25" else "adult"
-        accident = st.toggle("Include accident cover", help="Select only if you are not already covered "
-                                                            "through an employer (at least 8 hours of work per week).")
-        schedules = premium_schedule(premiums_all, canton, region, age_class, accident, model_type)
-        if schedules.empty:
-            st.error("No insurer offers all six deductibles for this selection. Please choose another insurance model.")
-            st.stop()
-        name_of = lambda i: insurer_names.get(i, f"Insurer {i}")
-        insurer_ids = sorted(schedules.index.get_level_values("insurer_id").unique(), key=name_of)
-        by_p300 = schedules[300].groupby(level="insurer_id").min().sort_values()
-        insurer = st.selectbox("Insurer", insurer_ids,
-                               index=insurer_ids.index(by_p300.index[len(by_p300) // 2]),
-                               format_func=name_of, help="Pre-selected: the insurer with the median premium.")
-        keys = schedules.xs(insurer, level="insurer_id", drop_level=False).index.tolist()
-        k = 0
-        if len(keys) > 1:
-            k = st.selectbox("Product", range(len(keys)),
-                             format_func=lambda j: "Standard" if keys[j][2] == "BASE" else keys[j][2])
-        tariff_key = keys[k]
-        premiums = {F: float(schedules.loc[tariff_key, F]) for F in DEDUCTIBLES_ADULT}
+    with col_ins:
+        with st.container(key="card_ins"):
+            st.markdown('<div class="card-title"><span class="step">2</span>Your insurance</div>'
+                        '<div class="card-sub">Your place of residence and insurer determine your premiums.</div>',
+                        unsafe_allow_html=True)
+            c1, c2 = st.columns(2)
+            canton_label = lambda c: f"{CANTON_NAMES.get(c, c)} ({c})"
+            cantons = sorted(premiums_all.canton.unique(), key=canton_label)
+            canton = c1.selectbox("Canton", cantons, index=cantons.index("VD"), format_func=canton_label)
+            towns = region_table[region_table.canton == canton].sort_values("municipality")
+            if towns.empty:
+                region, town = "PR_REG_0", None
+                c2.selectbox("Municipality", ["Whole canton"], disabled=True,
+                             help="This canton has a single premium region.")
+            else:
+                names_list = towns.municipality.tolist()
+                default = names_list.index(CAPITALS[canton]) if CAPITALS.get(canton) in names_list else 0
+                town = c2.selectbox("Municipality", names_list, index=default, key=f"town_{canton}",
+                                    help="Your municipality determines your premium region. Type to search.")
+                region = f"PR_REG_{int(towns.loc[towns.municipality == town, 'region'].iloc[0])}"
+            models = [k for k in MODEL_SHORT if k in premiums_all.model.unique()]
+            model_type = st.pills("Insurance model", models, default="BASE", required=True,
+                                  format_func=MODEL_SHORT.get,
+                                  help="The Family doctor, Telmed and Flexible models offer lower premiums; in "
+                                       "return, you first consult a designated point of contact.")
+            age_class = "young_adult" if age == "21-25" else "adult"
+            accident = st.toggle("Include accident cover", help="Select only if you are not already covered "
+                                                                "through an employer (at least 8 hours of work per week).")
+            schedules = premium_schedule(premiums_all, canton, region, age_class, accident, model_type)
+            if schedules.empty:
+                st.error("No insurer offers all six deductibles for this selection. Please choose another insurance model.")
+                st.stop()
+            name_of = lambda i: insurer_names.get(i, f"Insurer {i}")
+            insurer_ids = sorted(schedules.index.get_level_values("insurer_id").unique(), key=name_of)
+            by_p300 = schedules[300].groupby(level="insurer_id").min().sort_values()
+            insurer = st.selectbox("Insurer", insurer_ids,
+                                   index=insurer_ids.index(by_p300.index[len(by_p300) // 2]),
+                                   format_func=name_of, help="Pre-selected: the insurer with the median premium.")
+            keys = schedules.xs(insurer, level="insurer_id", drop_level=False).index.tolist()
+            k = 0
+            if len(keys) > 1:
+                k = st.selectbox("Product", range(len(keys)),
+                                 format_func=lambda j: "Standard" if keys[j][2] == "BASE" else keys[j][2])
+            tariff_key = keys[k]
+            premiums = {F: float(schedules.loc[tariff_key, F]) for F in DEDUCTIBLES_ADULT}
 
-with col_risk:
-    with st.container(key="card_risk"):
-        st.markdown('<div class="card-title"><span class="step">3</span>Your attitude to risk</div>'
-                    '<div class="card-sub">Consider a coin flip: heads, you pay nothing; tails, you pay '
-                    'CHF 2\'000. What is the <b>maximum</b> amount you would pay to avoid the coin flip?'
-                    '</div>', unsafe_allow_html=True)
-        w = st.slider("Your answer", 1000, 1999, 1000, step=1, format="CHF %d")
-        persona, colour, detail = risk_persona(w)
-        st.markdown(f'<div class="persona" style="--pc:{colour}">{persona}<span>{detail}</span></div>',
-                    unsafe_allow_html=True)
-        st.caption("There is no right or wrong answer. An answer of CHF\u00a01'000 indicates indifference to risk.")
-
-
-# ---------------------------------------------------------------------------
-# Calculations (all from model.py)
-# ---------------------------------------------------------------------------
-p, row = expense_distribution(expenses, age, "femmes" if sex == "Woman" else "hommes", hospitalised, pcg=pcg)
-answered = w > 1000                     # CHF 1'000 = risk-neutral: the advice is the expected-cost one
-a = m.a_from_answer(w)                  # = 0 for w = 1'000
-
-best_avg, ec = m.best_deductible(premiums, p, 0.0)                 # lowest expected cost
-best_you, ce = m.best_deductible(premiums, p, a)                    # CARA: lowest certainty equivalent
-rec = best_you
-worst = {F: premiums[F] + F + m.COPAY_CAP for F in DEDUCTIBLES_ADULT}
-thresholds = thresholds_for(tuple(premiums.items()), tuple(p))
-robust = m.robustness(w, thresholds)
-best_low = m.best_deductible(premiums, p, a, "lower")[0]           # everyone at the bottom of their bracket
-best_high = m.best_deductible(premiums, p, a, "upper")[0]          # ... at the top
-diff_rec = {F: m.difference_bounds(rec, F, premiums, p) for F in DEDUCTIBLES_ADULT if F != rec}
-
-# How sure is the recommendation? Two sources of doubt, explained in plain words.
-doubts = []          # (alternative deductible, reason)
-if robust is not None and robust["distance_chf"] < ROBUST_MARGIN_CHF:
-    t = robust["nearest"]
-    other = t["to"] if t["from"] == rec else t["from"]
-    doubts.append((other, f"An answer of {chf(t['w_star'])} or more (instead of {chf(w)}) would lead to a "
-                          f"recommendation of CHF {num(other)}" if t["w_star"] > w else
-                          f"An answer below {chf(t['w_star'])} (instead of {chf(w)}) would lead to a "
-                          f"recommendation of CHF {num(other)}"))
-bracket_alts = sorted({best_low, best_high} - {rec})
-for alt in bracket_alts:
-    doubts.append((alt, None))
-if bracket_alts:     # one explanation for all deductibles that the cost brackets could favour
-    doubts.append((None, f"The FOPH data report medical costs in ranges (e.g. CHF 1'000–2'000). Depending on "
-                         f"the exact amounts within these ranges, "
-                         f"{' or '.join('CHF ' + num(x) for x in bracket_alts)} could be preferable"))
-if rec == best_avg:
-    for F, (lo, hi) in diff_rec.items():
-        if hi >= 0 and F not in {d[0] for d in doubts} and F not in bracket_alts:
-            doubts.append((F, f"CHF {num(F)} could have an expected cost up to {chf(hi)} lower per year, "
-                              "as the FOPH data report medical costs in ranges rather than exact amounts"))
-alternatives = sorted({d[0] for d in doubts if d[0] is not None})
-doubts = [d for d in doubts if d[1] is not None]
-
-edges = [1000] + [t["w_star"] for t in thresholds] + [2000]
-bests = [best_avg] + [t["to"] for t in thresholds]
-band = next(((edges[i], edges[i + 1]) for i in range(len(bests)) if edges[i] <= w < edges[i + 1]),
-            (edges[-2], edges[-1]))
+    with col_risk:
+        with st.container(key="card_risk"):
+            st.markdown('<div class="card-title"><span class="step">3</span>Your attitude to risk</div>'
+                        '<div class="card-sub">Consider a coin flip: heads, you pay nothing; tails, you pay '
+                        'CHF 2\'000. What is the <b>maximum</b> amount you would pay to avoid the coin flip?'
+                        '</div>', unsafe_allow_html=True)
+            w = st.slider("Your answer", 1000, 1999, 1000, step=1, format="CHF %d")
+            persona, colour, detail = risk_persona(w)
+            st.markdown(f'<div class="persona" style="--pc:{colour}">{persona}<span>{detail}</span></div>',
+                        unsafe_allow_html=True)
+            st.caption("There is no right or wrong answer. An answer of CHF\u00a01'000 indicates indifference to risk.")
 
 
-def break_even(F_low, F_high):
-    """Medical bills above which the lower deductible becomes cheaper than the higher one."""
-    Ms = np.arange(0, 30001, 1.0)
-    d = m.cost(F_low, Ms, premiums[F_low]) - m.cost(F_high, Ms, premiums[F_high])
-    idx = np.flatnonzero(d < 0)
-    return float(Ms[idx[0]]) if len(idx) else None
+    # ---------------------------------------------------------------------------
+    # Calculations (all from model.py)
+    # ---------------------------------------------------------------------------
+    p, row = expense_distribution(expenses, age, "femmes" if sex == "Woman" else "hommes", hospitalised, pcg=pcg)
+    answered = w > 1000                     # CHF 1'000 = risk-neutral: the advice is the expected-cost one
+    a = m.a_from_answer(w)                  # = 0 for w = 1'000
+
+    best_avg, ec = m.best_deductible(premiums, p, 0.0)                 # lowest expected cost
+    best_you, ce = m.best_deductible(premiums, p, a)                    # CARA: lowest certainty equivalent
+    rec = best_you
+    worst = {F: premiums[F] + F + m.COPAY_CAP for F in DEDUCTIBLES_ADULT}
+    thresholds = thresholds_for(tuple(premiums.items()), tuple(p))
+    robust = m.robustness(w, thresholds)
+    best_low = m.best_deductible(premiums, p, a, "lower")[0]           # everyone at the bottom of their bracket
+    best_high = m.best_deductible(premiums, p, a, "upper")[0]          # ... at the top
+    diff_rec = {F: m.difference_bounds(rec, F, premiums, p) for F in DEDUCTIBLES_ADULT if F != rec}
+
+    # How sure is the recommendation? Two sources of doubt, explained in plain words.
+    doubts = []          # (alternative deductible, reason)
+    if robust is not None and robust["distance_chf"] < ROBUST_MARGIN_CHF:
+        t = robust["nearest"]
+        other = t["to"] if t["from"] == rec else t["from"]
+        doubts.append((other, f"An answer of {chf(t['w_star'])} or more (instead of {chf(w)}) would lead to a "
+                              f"recommendation of CHF {num(other)}" if t["w_star"] > w else
+                              f"An answer below {chf(t['w_star'])} (instead of {chf(w)}) would lead to a "
+                              f"recommendation of CHF {num(other)}"))
+    bracket_alts = sorted({best_low, best_high} - {rec})
+    for alt in bracket_alts:
+        doubts.append((alt, None))
+    if bracket_alts:     # one explanation for all deductibles that the cost brackets could favour
+        doubts.append((None, f"The FOPH data report medical costs in ranges (e.g. CHF 1'000–2'000). Depending on "
+                             f"the exact amounts within these ranges, "
+                             f"{' or '.join('CHF ' + num(x) for x in bracket_alts)} could be preferable"))
+    if rec == best_avg:
+        for F, (lo, hi) in diff_rec.items():
+            if hi >= 0 and F not in {d[0] for d in doubts} and F not in bracket_alts:
+                doubts.append((F, f"CHF {num(F)} could have an expected cost up to {chf(hi)} lower per year, "
+                                  "as the FOPH data report medical costs in ranges rather than exact amounts"))
+    alternatives = sorted({d[0] for d in doubts if d[0] is not None})
+    doubts = [d for d in doubts if d[1] is not None]
+
+    edges = [1000] + [t["w_star"] for t in thresholds] + [2000]
+    bests = [best_avg] + [t["to"] for t in thresholds]
+    band = next(((edges[i], edges[i + 1]) for i in range(len(bests)) if edges[i] <= w < edges[i + 1]),
+                (edges[-2], edges[-1]))
 
 
-# ---------------------------------------------------------------------------
-# 1. Recommendation
-# ---------------------------------------------------------------------------
-with st.container():
-    stage("", "Our recommendation", level="answer")
+    def break_even(F_low, F_high):
+        """Medical bills above which the lower deductible becomes cheaper than the higher one."""
+        Ms = np.arange(0, 30001, 1.0)
+        d = m.cost(F_low, Ms, premiums[F_low]) - m.cost(F_high, Ms, premiums[F_high])
+        idx = np.flatnonzero(d < 0)
+        return float(Ms[idx[0]]) if len(idx) else None
 
-    badge = ('<span class="badge close">Close call: see "How robust" below</span>' if alternatives
-             else '<span class="badge good">Clear choice</span>')
-    if not answered:
-        badge += ' <span class="badge info">Based on expected cost only</span>'
 
-    # When the risk-adjusted recommendation differs from the lowest expected cost, say so explicitly
-    differs = answered and rec != best_avg
-    eyebrow = "Given your attitude to risk, we recommend" if differs else "Recommended deductible"
-    ref = 300 if rec != 300 else 2500
+    # ---------------------------------------------------------------------------
+    # 1. Recommendation
+    # ---------------------------------------------------------------------------
+    with st.container():
+        stage("", "Our recommendation", level="answer")
 
-    # One-sentence summary (the trade-off figures are explained in "Why this deductible?")
-    headline = ("Of the six deductibles, this is the <b>best balance between premium and out-of-pocket costs</b> "
-                "for your profile" + (" and your attitude to risk." if answered else "."))
-    extra_lines = ""
-    if answered:
-        extra_lines += f'<div class="minor">Risk-adjusted cost {live('m1', chf(ce[rec]))}, the lowest of the six deductibles.</div>'
-    # Annual cost of the recommended deductible, broken down so each total can be read at a glance
-    oop = ec[rec] - premiums[rec]                      # average out-of-pocket costs
-    scale = worst[rec]
-    seg = lambda cls, v, title: (f'<div class="bk-seg {cls}" style="width:{100 * v / scale:.2f}%" '
-                                 f'title="{title}: {chf(v)}"></div>')
-    breakdown = f"""
-<div class="bk-row">
-  <div class="bk-head"><span class="bk-lab">Average year</span><span class="bk-val">{live('s2', chf(ec[rec]))}</span></div>
-  <div class="bk-bar">{seg("prem", premiums[rec], "Premium")}{seg("oop", oop, "Average out-of-pocket costs")}</div>
-  <div class="bk-note">Premium + average out-of-pocket costs</div>
-</div>
-<div class="bk-row">
-  <div class="bk-head"><span class="bk-lab">Worst possible year</span><span class="bk-val wor">{live('s3', chf(worst[rec]))}</span></div>
-  <div class="bk-bar">{seg("prem", premiums[rec], "Premium")}{seg("ded", rec, "Full deductible")}{seg("cap", m.COPAY_CAP, "Max co-payment")}</div>
-  <div class="bk-note">Premium + full deductible + maximum co-payment (CHF 700)</div>
-</div>
-<div class="bk-key">
-  <span><i class="prem"></i>Premium</span><span><i class="oop"></i>Average out-of-pocket costs</span>
-  <span><i class="ded"></i>Full deductible</span><span><i class="cap"></i>Max co-payment (CHF 700)</span>
-</div>"""
-    st.markdown(f"""
-<div class="hero2">
-  <div class="htop">
-    <div class="eyebrow">{eyebrow}</div>
-    <div class="big">{live('rec', chf(rec))}</div>
-    <div class="sub">Deductible with {name_of(insurer)}</div>
-    <div class="badges">{badge}</div>
-    <div class="prem-kpi">
-      <div class="sl">Premium</div>
-      <div class="sv">{live('s1', chf(premiums[rec] / 12))}</div>
-      <div class="sn">Per month ({chf(premiums[rec])} per year)</div>
+        badge = ('<span class="badge close">Close call: see "How robust" below</span>' if alternatives
+                 else '<span class="badge good">Clear choice</span>')
+        if not answered:
+            badge += ' <span class="badge info">Based on expected cost only</span>'
+
+        # When the risk-adjusted recommendation differs from the lowest expected cost, say so explicitly
+        differs = answered and rec != best_avg
+        eyebrow = "Given your attitude to risk, we recommend" if differs else "Recommended deductible"
+        ref = 300 if rec != 300 else 2500
+
+        # One-sentence summary (the trade-off figures are explained in "Why this deductible?")
+        headline = ("Of the six deductibles, this is the <b>best balance between premium and out-of-pocket costs</b> "
+                    "for your profile" + (" and your attitude to risk." if answered else "."))
+        extra_lines = ""
+        if answered:
+            extra_lines += f'<div class="minor">Risk-adjusted cost {live('m1', chf(ce[rec]))}, the lowest of the six deductibles.</div>'
+        # Annual cost of the recommended deductible, broken down so each total can be read at a glance
+        oop = ec[rec] - premiums[rec]                      # average out-of-pocket costs
+        scale = worst[rec]
+        seg = lambda cls, v, title: (f'<div class="bk-seg {cls}" style="width:{100 * v / scale:.2f}%" '
+                                     f'title="{title}: {chf(v)}"></div>')
+        breakdown = f"""
+    <div class="bk-row">
+      <div class="bk-head"><span class="bk-lab">Average year</span><span class="bk-val">{live('s2', chf(ec[rec]))}</span></div>
+      <div class="bk-bar">{seg("prem", premiums[rec], "Premium")}{seg("oop", oop, "Average out-of-pocket costs")}</div>
+      <div class="bk-note">Premium + average out-of-pocket costs</div>
     </div>
-  </div>
-  <div class="hr">
-    <div class="headline">{headline}</div>
-    <div class="breakdown">{breakdown}</div>
-    {extra_lines}
-  </div>
-</div>""", unsafe_allow_html=True)
+    <div class="bk-row">
+      <div class="bk-head"><span class="bk-lab">Worst possible year</span><span class="bk-val wor">{live('s3', chf(worst[rec]))}</span></div>
+      <div class="bk-bar">{seg("prem", premiums[rec], "Premium")}{seg("ded", rec, "Full deductible")}{seg("cap", m.COPAY_CAP, "Max co-payment")}</div>
+      <div class="bk-note">Premium + full deductible + maximum co-payment (CHF 700)</div>
+    </div>
+    <div class="bk-key">
+      <span><i class="prem"></i>Premium</span><span><i class="oop"></i>Average out-of-pocket costs</span>
+      <span><i class="ded"></i>Full deductible</span><span><i class="cap"></i>Max co-payment (CHF 700)</span>
+    </div>"""
+        st.markdown(f"""
+    <div class="hero2">
+      <div class="htop">
+        <div class="eyebrow">{eyebrow}</div>
+        <div class="big">{live('rec', chf(rec))}</div>
+        <div class="sub">Deductible with {name_of(insurer)}</div>
+        <div class="badges">{badge}</div>
+        <div class="prem-kpi">
+          <div class="sl">Premium</div>
+          <div class="sv">{live('s1', chf(premiums[rec] / 12))}</div>
+          <div class="sn">Per month ({chf(premiums[rec])} per year)</div>
+        </div>
+      </div>
+      <div class="hr">
+        <div class="headline">{headline}</div>
+        <div class="breakdown">{breakdown}</div>
+        {extra_lines}
+      </div>
+    </div>""", unsafe_allow_html=True)
 
-    # Why this deductible? The trade-off (gain vs risk), when it pays off (with a share-of-people meter),
-    # and the role of the attitude to risk.
-    lo_F, hi_F = min(rec, ref), max(rec, ref)
-    M_be = break_even(lo_F, hi_F)
-    if rec != 300:
-        gain = ("What you gain", live("g1", chf(premiums[300] - premiums[rec])),
-                "Lower annual premium than with CHF 300. This saving is certain.")
-        risk = ("What you risk at most", live("g2", chf(worst[rec] - worst[300])),
-                "Additional cost compared with CHF 300, incurred only in a year with high medical costs.")
-    else:
-        gain = ("What you gain", live("g1", chf(worst[2500] - worst[300])),
-                "Lower cost than with CHF 2'500 in a year with high medical costs.")
-        risk = ("What it costs", live("g2", chf(premiums[300] - premiums[2500])),
-                "Additional annual premium compared with CHF 2'500. This cost is certain.")
-    payoff = None       # (figure, explanation)
-    if M_be is not None:
-        exceed_lo, exceed_hi = float(np.sum(p[m.LOWER > M_be])), float(np.sum(p[m.UPPER > M_be]))
-        share_lo, share_hi = (1 - exceed_hi, 1 - exceed_lo) if rec != 300 else (exceed_lo, exceed_hi)
-        payoff = (live("be", chf(M_be)),
-                  f"This deductible is advantageous in any year in which your medical costs "
-                  f"{'remain below' if rec != 300 else 'exceed'} this amount. This was the case for "
-                  f"<b>{live('bs', pct_range(share_lo, share_hi))}</b> of insured persons with your profile.")
-    if answered and rec != best_avg:
-        attitude = ("risk", "Your attitude to risk changes the result.",
-                    f"On the basis of average costs alone, CHF {num(best_avg)} would be recommended, as it costs "
-                    f"<b>{live('r1', chf(ec[rec] - ec[best_avg]))}</b> less per year on average. However, you prefer "
-                    f"to avoid a high-cost year, and CHF {num(rec)} offers better protection against one.")
-    elif answered:
-        attitude = ("gain", "Your attitude to risk does not change the result.",
-                    f"Taking it into account does not change the recommendation: CHF {num(rec)} is also the "
-                    "deductible with the lowest average cost.")
-    else:
-        attitude = ("todo", "Your attitude to risk is not yet taken into account.",
-                    "The recommendation is currently based on average costs only. Answer question 3 (the coin flip) "
-                    "to take into account how strongly you wish to avoid a high-cost year.")
+        # Why this deductible? The trade-off (gain vs risk), when it pays off (with a share-of-people meter),
+        # and the role of the attitude to risk.
+        lo_F, hi_F = min(rec, ref), max(rec, ref)
+        M_be = break_even(lo_F, hi_F)
+        if rec != 300:
+            gain = ("What you gain", live("g1", chf(premiums[300] - premiums[rec])),
+                    "Lower annual premium than with CHF 300. This saving is certain.")
+            risk = ("What you risk at most", live("g2", chf(worst[rec] - worst[300])),
+                    "Additional cost compared with CHF 300, incurred only in a year with high medical costs.")
+        else:
+            gain = ("What you gain", live("g1", chf(worst[2500] - worst[300])),
+                    "Lower cost than with CHF 2'500 in a year with high medical costs.")
+            risk = ("What it costs", live("g2", chf(premiums[300] - premiums[2500])),
+                    "Additional annual premium compared with CHF 2'500. This cost is certain.")
+        payoff = None       # (figure, explanation)
+        if M_be is not None:
+            exceed_lo, exceed_hi = float(np.sum(p[m.LOWER > M_be])), float(np.sum(p[m.UPPER > M_be]))
+            share_lo, share_hi = (1 - exceed_hi, 1 - exceed_lo) if rec != 300 else (exceed_lo, exceed_hi)
+            payoff = (live("be", chf(M_be)),
+                      f"This deductible is advantageous in any year in which your medical costs "
+                      f"{'remain below' if rec != 300 else 'exceed'} this amount. This was the case for "
+                      f"<b>{live('bs', pct_range(share_lo, share_hi))}</b> of insured persons with your profile.")
+        if answered and rec != best_avg:
+            attitude = ("risk", "Your attitude to risk changes the result.",
+                        f"On the basis of average costs alone, CHF {num(best_avg)} would be recommended, as it costs "
+                        f"<b>{live('r1', chf(ec[rec] - ec[best_avg]))}</b> less per year on average. However, you prefer "
+                        f"to avoid a high-cost year, and CHF {num(rec)} offers better protection against one.")
+        elif answered:
+            attitude = ("gain", "Your attitude to risk does not change the result.",
+                        f"Taking it into account does not change the recommendation: CHF {num(rec)} is also the "
+                        "deductible with the lowest average cost.")
+        else:
+            attitude = ("todo", "Your attitude to risk is not yet taken into account.",
+                        "The recommendation is currently based on average costs only. Answer question 3 (the coin flip) "
+                        "to take into account how strongly you wish to avoid a high-cost year.")
 
-    stage("", "Why this deductible?",
-          f"What you gain and what you risk compared with CHF {num(ref)}.")
-    # One card, one row per point: label | figure | explanation (a statement-like list)
-    rows = [("gain", *gain), ("risk", *risk)]
-    if payoff is not None:
-        rows.append(("pay", "When it pays off", payoff[0], payoff[1]))
-    k, _, txt = attitude
-    status = {"risk": "Changes the result", "gain": "Same result", "todo": "Not yet included"}[k]
-    rows.append((f"att {k}", "Your attitude to risk", status, txt))
-    st.markdown('<div class="why2">' + "".join(
-        f'<div class="wrow {k}"><div class="wlab">{lab}</div><div class="wfig">{fig}</div><div class="wtxt">{txt}</div></div>'
-        for k, lab, fig, txt in rows) + "</div>", unsafe_allow_html=True)
-    if row["small_sample"]:
-        st.warning(f"Only {num(row['n'])} persons in the FOPH data share your profile; these figures are "
-                   "therefore less reliable.")
+        stage("", "Why this deductible?",
+              f"What you gain and what you risk compared with CHF {num(ref)}.")
+        # One card, one row per point: label | figure | explanation (a statement-like list)
+        rows = [("gain", *gain), ("risk", *risk)]
+        if payoff is not None:
+            rows.append(("pay", "When it pays off", payoff[0], payoff[1]))
+        k, _, txt = attitude
+        status = {"risk": "Changes the result", "gain": "Same result", "todo": "Not yet included"}[k]
+        rows.append((f"att {k}", "Your attitude to risk", status, txt))
+        st.markdown('<div class="why2">' + "".join(
+            f'<div class="wrow {k}"><div class="wlab">{lab}</div><div class="wfig">{fig}</div><div class="wtxt">{txt}</div></div>'
+            for k, lab, fig, txt in rows) + "</div>", unsafe_allow_html=True)
+        if row["small_sample"]:
+            st.warning(f"Only {num(row['n'])} persons in the FOPH data share your profile; these figures are "
+                       "therefore less reliable.")
+
+
+        # ---------------------------------------------------------------------------
+        # 2. How robust is this recommendation?
+        # ---------------------------------------------------------------------------
+        stage("", "How robust is this recommendation?",
+              "A single question only roughly measures your attitude to risk, so we check whether "
+              "a different answer would change the recommendation.")
+        robust_box = st.container(key="robust_box")
+        c1, c2 = robust_box.columns([1.6, 1], gap="large", vertical_alignment="center")
+        pos = lambda x: 100 * (min(max(x, 1000), 2000) - 1000) / 1000
+        with c1:
+            segs = ""
+            px = pos(w)
+            LABEL = 11          # approximate label width, in % of the track
+            for i, F in enumerate(bests):
+                col = BAND[DEDUCTIBLES_ADULT[::-1].index(F)]
+                width = pos(edges[i + 1]) - pos(edges[i])
+                mine = edges[i] <= w < edges[i + 1] or (i == len(bests) - 1 and w >= edges[i])
+                L, R = pos(edges[i]), pos(edges[i + 1])
+                place, show = "", width >= 9
+                if show and L < px < R and abs(px - (L + R) / 2) < LABEL / 2 + 1:      # the line would cross the label
+                    if px - L >= LABEL + 2:
+                        place = f"justify-content:flex-start;padding-left:{(px - L - LABEL) / 2:.2f}%;"
+                    elif R - px >= LABEL + 2:
+                        place = f"justify-content:flex-end;padding-right:{(R - px - LABEL) / 2:.2f}%;"
+                    else:
+                        show = False
+                segs += (f'<div class="seg{" mine" if mine else ""}" style="left:{L:.2f}%;width:{width:.2f}%;{place}'
+                         f'background:{col};color:{"white" if BAND.index(col) < 3 else INK}" '
+                         f'title="Answers {num(edges[i])}–{num(edges[i + 1])}: CHF {num(F)} recommended">'
+                         + (f"CHF {num(F)}" if show else "") + "</div>")
+            anchor = "left" if px < 12 else ("right" if px > 88 else "center")
+            ticks = "".join(f'<span style="left:{pos(t):.0f}%">{num(t)}</span>' for t in range(1000, 2001, 200))
+            st.markdown(f"""<div class="bandviz">
+    <div class="bv-title">Recommended deductible for each answer to the coin-flip question</div>
+    <div class="bv-track">{segs}<div class="pin {anchor}" style="left:{px:.2f}%"><div class="pinlab">Your answer
+    <b>{chf(w)}</b></div></div></div>
+    <div class="bv-ticks">{ticks}</div>
+    <div class="bv-axis">Answer to the coin-flip question (CHF): the further right, the more you dislike risk</div>
+    </div>""", unsafe_allow_html=True)
+        with c2:
+            if not alternatives:
+                st.markdown(f'<div class="verdict good"><div class="vk">Verdict</div><div class="vt">Clear choice</div>'
+                            f'<div class="vx">The recommendation remains <b>CHF {num(rec)}</b> for any answer between '
+                            f'{live('v1', chf(band[0]))} and {live('v2', chf(band[1]))}.</div><div class="vx">It is not affected by the '
+                            f'imprecision of the FOPH cost ranges.</div></div>', unsafe_allow_html=True)
+            else:
+                items = "".join(f"<li>{reason}.</li>" for _, reason in doubts)
+                alt_names = [f"CHF {num(x)}" for x in alternatives]
+                alt_txt = alt_names[0] if len(alt_names) == 1 else ", ".join(alt_names[:-1]) + " and " + alt_names[-1]
+                st.markdown(f'<div class="verdict close"><div class="vk">Verdict</div><div class="vt">Close call</div>'
+                            f'<div class="vx"><b>CHF {num(rec)}</b> is recommended, but {alt_txt} '
+                            f'{"is a close alternative" if len(alternatives) == 1 else "are close alternatives"}:</div>'
+                            f'<ul>{items}</ul></div>', unsafe_allow_html=True)
 
 
     # ---------------------------------------------------------------------------
-    # 2. How robust is this recommendation?
+    # 3. The six deductibles side by side (optional budget first)
     # ---------------------------------------------------------------------------
-    stage("", "How robust is this recommendation?",
-          "A single question only roughly measures your attitude to risk, so we check whether "
-          "a different answer would change the recommendation.")
-    robust_box = st.container(key="robust_box")
-    c1, c2 = robust_box.columns([1.6, 1], gap="large", vertical_alignment="center")
-    pos = lambda x: 100 * (min(max(x, 1000), 2000) - 1000) / 1000
-    with c1:
-        segs = ""
-        px = pos(w)
-        LABEL = 11          # approximate label width, in % of the track
-        for i, F in enumerate(bests):
-            col = BAND[DEDUCTIBLES_ADULT[::-1].index(F)]
-            width = pos(edges[i + 1]) - pos(edges[i])
-            mine = edges[i] <= w < edges[i + 1] or (i == len(bests) - 1 and w >= edges[i])
-            L, R = pos(edges[i]), pos(edges[i + 1])
-            place, show = "", width >= 9
-            if show and L < px < R and abs(px - (L + R) / 2) < LABEL / 2 + 1:      # the line would cross the label
-                if px - L >= LABEL + 2:
-                    place = f"justify-content:flex-start;padding-left:{(px - L - LABEL) / 2:.2f}%;"
-                elif R - px >= LABEL + 2:
-                    place = f"justify-content:flex-end;padding-right:{(R - px - LABEL) / 2:.2f}%;"
-                else:
-                    show = False
-            segs += (f'<div class="seg{" mine" if mine else ""}" style="left:{L:.2f}%;width:{width:.2f}%;{place}'
-                     f'background:{col};color:{"white" if BAND.index(col) < 3 else INK}" '
-                     f'title="Answers {num(edges[i])}–{num(edges[i + 1])}: CHF {num(F)} recommended">'
-                     + (f"CHF {num(F)}" if show else "") + "</div>")
-        anchor = "left" if px < 12 else ("right" if px > 88 else "center")
-        ticks = "".join(f'<span style="left:{pos(t):.0f}%">{num(t)}</span>' for t in range(1000, 2001, 200))
-        st.markdown(f"""<div class="bandviz">
-<div class="bv-title">Recommended deductible for each answer to the coin-flip question</div>
-<div class="bv-track">{segs}<div class="pin {anchor}" style="left:{px:.2f}%"><div class="pinlab">Your answer
-<b>{chf(w)}</b></div></div></div>
-<div class="bv-ticks">{ticks}</div>
-<div class="bv-axis">Answer to the coin-flip question (CHF): the further right, the more you dislike risk</div>
-</div>""", unsafe_allow_html=True)
-    with c2:
-        if not alternatives:
-            st.markdown(f'<div class="verdict good"><div class="vk">Verdict</div><div class="vt">Clear choice</div>'
-                        f'<div class="vx">The recommendation remains <b>CHF {num(rec)}</b> for any answer between '
-                        f'{live('v1', chf(band[0]))} and {live('v2', chf(band[1]))}.</div><div class="vx">It is not affected by the '
-                        f'imprecision of the FOPH cost ranges.</div></div>', unsafe_allow_html=True)
-        else:
-            items = "".join(f"<li>{reason}.</li>" for _, reason in doubts)
-            alt_names = [f"CHF {num(x)}" for x in alternatives]
-            alt_txt = alt_names[0] if len(alt_names) == 1 else ", ".join(alt_names[:-1]) + " and " + alt_names[-1]
-            st.markdown(f'<div class="verdict close"><div class="vk">Verdict</div><div class="vt">Close call</div>'
-                        f'<div class="vx"><b>CHF {num(rec)}</b> is recommended, but {alt_txt} '
-                        f'{"is a close alternative" if len(alternatives) == 1 else "are close alternatives"}:</div>'
-                        f'<ul>{items}</ul></div>', unsafe_allow_html=True)
+    stage("", "Compare all six deductibles",
+          "For a closer look: a higher deductible lowers the premium but increases the share of medical costs you "
+          "pay yourself.", level="detail")
 
+    with st.container(key="budget_box"):
+        b1, b2 = st.columns([1, 1.4], gap="large", vertical_alignment="center")
+        with b1:
+            budget = st.number_input("Annual budget (optional)",
+                                     help="Total you can spend on health in a year: premium + out-of-pocket costs.",
+                                     min_value=0, value=None, step=100,
+                                     placeholder="Amount in CHF, e.g. 8000")
+        with b2:
+            if budget is None:
+                st.caption("Enter an amount to see, for each deductible, the chance of exceeding it. "
+                           "It does not affect the recommendation.")
+            elif premiums[rec] >= budget:
+                st.markdown(f'<div class="callout amber">With the CHF {num(rec)} deductible, the premium alone '
+                            f'({live('b1', chf(premiums[rec]))}) already exceeds {chf(budget)}.</div>', unsafe_allow_html=True)
+            elif worst[rec] <= budget:
+                st.markdown(f'<div class="callout good">With the recommended CHF {num(rec)} deductible, your annual cost '
+                            f'can never exceed {chf(budget)}: even the worst possible year ({live('b2', chf(worst[rec]))}) fits '
+                            f'within this budget.</div>', unsafe_allow_html=True)
+            else:
+                lo, hi = budget_exceed_bounds(rec, premiums[rec], p, budget)
+                st.markdown(f'<div class="callout">With the recommended CHF {num(rec)} deductible, the probability that '
+                            f'your annual cost exceeds {chf(budget)} is <b>{live('b3', pct_range(lo, hi))}</b>.</div>',
+                            unsafe_allow_html=True)
 
-# ---------------------------------------------------------------------------
-# 3. The six deductibles side by side (optional budget first)
-# ---------------------------------------------------------------------------
-stage("", "Compare all six deductibles",
-      "For a closer look: a higher deductible lowers the premium but increases the share of medical costs you "
-      "pay yourself.", level="detail")
-
-with st.container(key="budget_box"):
-    b1, b2 = st.columns([1, 1.4], gap="large", vertical_alignment="center")
-    with b1:
-        budget = st.number_input("Annual budget (optional)",
-                                 help="Total you can spend on health in a year: premium + out-of-pocket costs.",
-                                 min_value=0, value=None, step=100,
-                                 placeholder="Amount in CHF, e.g. 8000")
-    with b2:
-        if budget is None:
-            st.caption("Enter an amount to see, for each deductible, the chance of exceeding it. "
-                       "It does not affect the recommendation.")
-        elif premiums[rec] >= budget:
-            st.markdown(f'<div class="callout amber">With the CHF {num(rec)} deductible, the premium alone '
-                        f'({live('b1', chf(premiums[rec]))}) already exceeds {chf(budget)}.</div>', unsafe_allow_html=True)
-        elif worst[rec] <= budget:
-            st.markdown(f'<div class="callout good">With the recommended CHF {num(rec)} deductible, your annual cost '
-                        f'can never exceed {chf(budget)}: even the worst possible year ({live('b2', chf(worst[rec]))}) fits '
-                        f'within this budget.</div>', unsafe_allow_html=True)
-        else:
-            lo, hi = budget_exceed_bounds(rec, premiums[rec], p, budget)
-            st.markdown(f'<div class="callout">With the recommended CHF {num(rec)} deductible, the probability that '
-                        f'your annual cost exceeds {chf(budget)} is <b>{live('b3', pct_range(lo, hi))}</b>.</div>',
-                        unsafe_allow_html=True)
-
-top = max(worst.values())
-cards = []
-for F in DEDUCTIBLES_ADULT:
-    is_rec = F == rec
-    if is_rec:
-        vs = "Our recommendation"
-    elif answered:      # the recommendation minimises the risk-adjusted cost: compare on that basis
-        vs = f"Risk-adjusted cost {chf(ce[F] - ce[rec])} higher than recommended"
-    else:               # risk-neutral: the recommendation minimises the expected cost
-        vs = f"Expected cost {chf(ec[F] - ec[rec])} higher than recommended"
-    ce_row = (f'<div class="dline"><span>Risk-adjusted</span><b>{live(f'c{F}c', chf(ce[F]))}</b></div>'
-              f'<div class="dbar ce"><div style="width:{100 * ce[F] / top:.1f}%"></div></div>'
-              if answered else "")
-    extra = ""
+    top = max(worst.values())
+    cards = []
+    for F in DEDUCTIBLES_ADULT:
+        is_rec = F == rec
+        if is_rec:
+            vs = "Our recommendation"
+        elif answered:      # the recommendation minimises the risk-adjusted cost: compare on that basis
+            vs = f"Risk-adjusted cost {chf(ce[F] - ce[rec])} higher than recommended"
+        else:               # risk-neutral: the recommendation minimises the expected cost
+            vs = f"Expected cost {chf(ec[F] - ec[rec])} higher than recommended"
+        ce_row = (f'<div class="dline"><span>Risk-adjusted</span><b>{live(f'c{F}c', chf(ce[F]))}</b></div>'
+                  f'<div class="dbar ce"><div style="width:{100 * ce[F] / top:.1f}%"></div></div>'
+                  if answered else "")
+        extra = ""
+        if budget is not None:
+            lo, hi = budget_exceed_bounds(F, premiums[F], p, budget)
+            if premiums[F] >= budget:
+                risk_txt = "Always"            # the premium alone already exceeds the budget
+            elif worst[F] <= budget:
+                risk_txt = "Never"             # even the worst possible year fits in the budget
+            else:
+                risk_txt = pct_range(lo, hi)
+            extra = (f'<div class="dline"><span>Above budget</span><b>{live(f'c{F}b', risk_txt)}</b></div>')
+        cards.append(f"""
+        <div class="dcard{' rec' if is_rec else ''}">
+          {'<div class="dtag">Recommended</div>' if is_rec else ''}
+          <div class="dname">CHF {num(F)}</div>
+          <div class="dprem">Premium<br><b>{live(f'c{F}p', chf(premiums[F] / 12))}</b> per month</div>
+          <div class="dline"><span>Average year</span><b>{live(f'c{F}e', chf(ec[F]))}</b></div>
+          <div class="dbar"><div style="width:{100 * ec[F] / top:.1f}%"></div></div>
+          <div class="dline"><span>Worst year</span><b>{live(f'c{F}w', chf(worst[F]))}</b></div>
+          <div class="dbar worst"><div style="width:{100 * worst[F] / top:.1f}%"></div></div>
+          {ce_row}
+          {extra}
+          <div class="dvs">{vs}</div>
+        </div>""")
+    html = "".join(line.strip() for card in cards for line in card.splitlines())   # no blank lines in the HTML
+    key = [(NAVY, "Average year:", "premium + average out-of-pocket costs", ""),
+           (AMBER, "Worst year:", "premium + full deductible + maximum co-payment (CHF 700)", "")]
+    if answered:
+        key.append((MIDBLUE, "Risk-adjusted:", "the lowest is recommended",
+                    "The certain annual amount you would consider equivalent to the deductible, given your attitude "
+                    "to risk. It is not an amount you pay."))
     if budget is not None:
-        lo, hi = budget_exceed_bounds(F, premiums[F], p, budget)
-        if premiums[F] >= budget:
-            risk_txt = "Always"            # the premium alone already exceeds the budget
-        elif worst[F] <= budget:
-            risk_txt = "Never"             # even the worst possible year fits in the budget
-        else:
-            risk_txt = pct_range(lo, hi)
-        extra = (f'<div class="dline"><span>Above budget</span><b>{live(f'c{F}b', risk_txt)}</b></div>')
-    cards.append(f"""
-    <div class="dcard{' rec' if is_rec else ''}">
-      {'<div class="dtag">Recommended</div>' if is_rec else ''}
-      <div class="dname">CHF {num(F)}</div>
-      <div class="dprem">Premium<br><b>{live(f'c{F}p', chf(premiums[F] / 12))}</b> per month</div>
-      <div class="dline"><span>Average year</span><b>{live(f'c{F}e', chf(ec[F]))}</b></div>
-      <div class="dbar"><div style="width:{100 * ec[F] / top:.1f}%"></div></div>
-      <div class="dline"><span>Worst year</span><b>{live(f'c{F}w', chf(worst[F]))}</b></div>
-      <div class="dbar worst"><div style="width:{100 * worst[F] / top:.1f}%"></div></div>
-      {ce_row}
-      {extra}
-      <div class="dvs">{vs}</div>
-    </div>""")
-html = "".join(line.strip() for card in cards for line in card.splitlines())   # no blank lines in the HTML
-key = [(NAVY, "Average year:", "premium + average out-of-pocket costs", ""),
-       (AMBER, "Worst year:", "premium + full deductible + maximum co-payment (CHF 700)", "")]
-if answered:
-    key.append((MIDBLUE, "Risk-adjusted:", "the lowest is recommended",
-                "The certain annual amount you would consider equivalent to the deductible, given your attitude "
-                "to risk. It is not an amount you pay."))
-if budget is not None:
-    key.append((MUTED, "Above budget:", f"probability that annual costs exceed {chf(budget)}",
-                "Given as a range because the FOPH data report medical costs in brackets. Always: the premium "
-                "alone exceeds the budget. Never: even the worst year fits within it."))
-st.markdown('<div class="dkey">' + "".join(
-    f'<span class="k"><span class="sw" style="background:{c}"></span><b>{t}</b>&nbsp;{d}'
-    + (f'<span class="itip">i<span class="tip">{tip}</span></span>' if tip else "") + '</span>'
-    for c, t, d, tip in key) + '</div>', unsafe_allow_html=True)
-st.markdown(f'<div class="dgrid">{html}</div>', unsafe_allow_html=True)
-st.caption("Not included: the hospital contribution of CHF 15 per day and services not covered by basic "
-           "insurance.")
+        key.append((MUTED, "Above budget:", f"probability that annual costs exceed {chf(budget)}",
+                    "Given as a range because the FOPH data report medical costs in brackets. Always: the premium "
+                    "alone exceeds the budget. Never: even the worst year fits within it."))
+    st.markdown('<div class="dkey">' + "".join(
+        f'<span class="k"><span class="sw" style="background:{c}"></span><b>{t}</b>&nbsp;{d}'
+        + (f'<span class="itip">i<span class="tip">{tip}</span></span>' if tip else "") + '</span>'
+        for c, t, d, tip in key) + '</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="dgrid">{html}</div>', unsafe_allow_html=True)
+    st.caption("Not included: the hospital contribution of CHF 15 per day and services not covered by basic "
+               "insurance.")
 
-st.markdown('<div class="footer">Data: Federal Office of Public Health (FOPH): premiums 2027 and medical '
-            'costs per insured person 2025 (EFIND).</div>',
-            unsafe_allow_html=True)
+    st.markdown('<div class="footer">Data: Federal Office of Public Health (FOPH): premiums 2027 and medical '
+                'costs per insured person 2025 (EFIND).</div>',
+                unsafe_allow_html=True)
 
+
+
+# ---------------------------------------------------------------------------
+# Page 2 - Data & Assumptions: sources, assumptions and limitations (same text as app.py)
+# ---------------------------------------------------------------------------
+def data_and_assumptions():
+    st.title("Data & Assumptions")
+    st.markdown("""
+### Sources
+- Premiums: FOPH, *Health insurance premiums*, opendata.swiss, file Prämien_CH (premium year 2027).
+- Insurer names: FOPH, *Verzeichnis der zugelassenen Krankenversicherer* (October 2026).
+- Premium regions: annex of the FDHA ordinance on premium regions (SR 832.106), status 1 January 2026.
+- Medical costs: FOPH, EFIND 2025, Table 3.6 (gross costs per insured person by age, sex,
+  hospitalisation and PCG).
+- Long-term conditions: FOPH, list of pharmaceutical cost groups (PCG list), Annex 1 of the VORA-EDI,
+  version applicable to risk equalisation 2025.
+
+### Main assumptions and limitations
+- Costs are grouped in nine brackets; the main results use each bracket's midpoint, and the ranges show
+  what happens at the bracket limits.
+- You are treated like the average person with your profile. Medical costs are from 2025, premiums from 2027.
+- People with high deductibles often do not submit small bills, and healthier people choose high
+  deductibles, so the cost data partly reflect the deductibles people already chose.
+- The cost formula ignores the daily hospital contribution and the higher co-payment on some medicines.
+- The medical cost data are not split by insurance model. Treatment prices are the same in every model,
+  but going through a family doctor or telmed service first may reduce the care you use a little, so for
+  these models the tool may slightly overstate the costs you pay yourself.
+- The medication question approximates the official PCG status, which depends on the exact medicines
+  and number of doses bought.
+- Risk aversion is measured with one question, which is why the switching points are shown.
+""")
+
+
+# ---------------------------------------------------------------------------
+# Navigation: buttons at the top of the page
+# ---------------------------------------------------------------------------
+page = st.navigation([st.Page(home, title="Home", icon=":material/home:", default=True),
+                      st.Page(data_and_assumptions, title="Data & Assumptions",
+                              icon=":material/description:")],
+                     position="top")
+page.run()
