@@ -65,3 +65,7 @@ src/app.py     earlier version of the interface
 The tool treats you like the average person with your profile, and it covers adults only. Do not rely on it
 if you already expect a large medical expense, such as a planned operation or a pregnancy. See the
 **Data & Assumptions** page for the full list.
+
+## Attribution
+
+Code was written by Sohom Das and Erin Anzallo
